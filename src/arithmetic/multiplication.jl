@@ -159,6 +159,22 @@ function mul!(c::Taylor1{T}, a::Taylor1{T}, b::Taylor1{T}, k::Int) where
     @inbounds c_coeffs[kk] = acc
     return nothing
 end
+# Mixed products: `a` is a Taylor1 with scalar coefficients of another type
+function mul!(c::Taylor1{T}, a::Taylor1{S}, b::Taylor1{T}, k::Int) where
+        {T<:NumberNotSeries, S<:NumberNotSeries}
+    c_coeffs = c.coeffs
+    a_coeffs = a.coeffs
+    b_coeffs = b.coeffs
+    kk = k+1
+    @inbounds acc = zero(c_coeffs[kk])
+    @inbounds for i = 1:kk
+        acc += a_coeffs[i] * b_coeffs[kk-i+1]
+    end
+    @inbounds c_coeffs[kk] = acc
+    return nothing
+end
+mul!(c::Taylor1{T}, a::Taylor1{T}, b::Taylor1{S}, k::Int) where
+    {T<:NumberNotSeries, S<:NumberNotSeries} = mul!(c, b, a, k)
 @inline function mul!(v::Taylor1{T}, a::Taylor1{S}, b::NumberNotSeries, k::Int) where
         {T<:NumberNotSeries, S<:NumberNotSeries}
     @inbounds v.coeffs[k+1] = a.coeffs[k+1] * b
@@ -513,6 +529,29 @@ function mul!(res::Taylor1{TaylorN{T}}, a::NumberNotSeries,
 end
 mul!(res::Taylor1{TaylorN{T}}, a::Taylor1{TaylorN{T}}, b::NumberNotSeries,
     k::Int) where {T<:NumberNotSeries} = mul!(res, b, a, k)
+
+# Mixed products: `a` is a Taylor1 with scalar coefficients
+function mul!(res::Taylor1{TaylorN{T}}, a::Taylor1{S},
+        b::Taylor1{TaylorN{T}}, ordT::Int) where {T<:NumberNotSeries, S<:NumberNotSeries}
+    res_k = res.coeffs[ordT+1]
+    _check_coeffs_space(space(res_k), b, 0:ordT)
+    zero!(res_k)
+    res_hps = res_k.coeffs
+    @inbounds for k in 0:ordT
+        a_k = a.coeffs[k+1]
+        b_hps = b.coeffs[ordT-k+1].coeffs
+        for l in eachindex(res_hps)
+            res_hp = res_hps[l].coeffs
+            b_hp = b_hps[l].coeffs
+            for m in eachindex(res_hp)
+                res_hp[m] += a_k * b_hp[m]
+            end
+        end
+    end
+    return nothing
+end
+mul!(res::Taylor1{TaylorN{T}}, a::Taylor1{TaylorN{T}}, b::Taylor1{S},
+    ordT::Int) where {T<:NumberNotSeries, S<:NumberNotSeries} = mul!(res, b, a, ordT)
 
 
 # in-place product (assumes equal order)

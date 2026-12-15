@@ -492,6 +492,44 @@ for (f, fc) in ((:+, :(add!)), (:-, :(subst!)))
             end
             return nothing
         end
+        # Mixed operations: `a` is a Taylor1 with scalar coefficients, which
+        # only enter the constant term of each coefficient of `v`
+        function ($fc)(v::Taylor1{TaylorN{T}}, a::Taylor1{S},
+                b::Taylor1{TaylorN{T}}, k::Int) where
+                {T<:NumberNotSeries, S<:NumberNotSeries}
+            _check_same_space(v.coeffs[k+1], b.coeffs[k+1])
+            v_hps = v.coeffs[k+1].coeffs
+            b_hps = b.coeffs[k+1].coeffs
+            @inbounds a_k = a.coeffs[k+1]
+            za = zero(a_k)
+            @inbounds for i in eachindex(v_hps)
+                aaa = ifelse(i == 1, a_k, za)
+                v_hp = v_hps[i].coeffs
+                b_hp = b_hps[i].coeffs
+                for j in eachindex(v_hp)
+                    v_hp[j] = ($f)(aaa, b_hp[j])
+                end
+            end
+            return nothing
+        end
+        function ($fc)(v::Taylor1{TaylorN{T}}, b::Taylor1{TaylorN{T}},
+                a::Taylor1{S}, k::Int) where
+                {T<:NumberNotSeries, S<:NumberNotSeries}
+            _check_same_space(v.coeffs[k+1], b.coeffs[k+1])
+            v_hps = v.coeffs[k+1].coeffs
+            b_hps = b.coeffs[k+1].coeffs
+            @inbounds a_k = a.coeffs[k+1]
+            za = zero(a_k)
+            @inbounds for i in eachindex(v_hps)
+                aaa = ifelse(i == 1, a_k, za)
+                v_hp = v_hps[i].coeffs
+                b_hp = b_hps[i].coeffs
+                for j in eachindex(v_hp)
+                    v_hp[j] = ($f)(b_hp[j], aaa)
+                end
+            end
+            return nothing
+        end
         function ($fc)(v::Taylor1{TaylorN{T}}, a::Taylor1{TaylorN{T}},
                 k::Int) where {T<:NumberNotSeries}
             _check_same_space(v.coeffs[k+1], a.coeffs[k+1])

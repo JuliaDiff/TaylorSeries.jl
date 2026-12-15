@@ -28,6 +28,20 @@ function identity!(c::Taylor1{T}, a::Taylor1{T}, k::Int) where
     return nothing
 end
 
+# Mixed coefficient types: `a` is a Taylor1 with scalar coefficients
+function identity!(c::Taylor1{T}, a::Taylor1{S}, k::Int) where
+        {T<:NumberNotSeries, S<:NumberNotSeries}
+    @inbounds c.coeffs[k+1] = a.coeffs[k+1]
+    return nothing
+end
+function identity!(c::Taylor1{TaylorN{T}}, a::Taylor1{S}, k::Int) where
+        {T<:NumberNotSeries, S<:NumberNotSeries}
+    @inbounds c_k = c.coeffs[k+1]
+    zero!(c_k)
+    @inbounds constant_term!(c_k, convert(T, a.coeffs[k+1]))
+    return nothing
+end
+
 @inline function identity!(c::Taylor1{T}, a::T, k::Int) where {T<:NumberNotSeries}
     @inbounds c.coeffs[k+1] = zero(c.coeffs[k+1])
     k != 0 && return nothing

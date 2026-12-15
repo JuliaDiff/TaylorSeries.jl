@@ -424,4 +424,72 @@ end
             @test allocs(f!, c1, a, r1, N) == 0
         end
     end
+
+    @testset "Mixed kernels: Taylor1 with scalar coefficients of another type" begin
+        sp = JetSpace(order = 3, variables = [:u, :v])
+        u, v = variables(sp)
+        N = 8
+        # `a` has Float64 or Int coefficients; those of `b` are ComplexF64 or
+        # TaylorN{Float64}
+        as = (Taylor1([cos(0.3k) / (1 + k) for k in 0:N], N), Taylor1(collect(1:N+1), N))
+        bs = (Taylor1([sin(0.7k) / (2 + k) + 0.5im for k in 0:N], N),
+            Taylor1([sin(0.7k) + 0.5k * u - 0.25v^2 + u * v for k in 0:N], N))
+        # `a` with the coefficients type of `b`
+        embed(a, b) = Taylor1([a[k] + zero(b[0]) for k in eachindex(a)], order(a))
+        allocs(f!, args...) = @allocated f!(args...)
+        for a in as, b in bs
+            a0, b0, A = deepcopy(a), deepcopy(b), embed(a, b)
+            # Products
+            c1, c2 = zero(b), zero(b)
+            for k in 0:N
+                TS.mul!(c1, a, b, k)
+                TS.mul!(c2, b, a, k)
+            end
+            @test c1 == c2 == A * b
+            # Additions and subtractions
+            for (f, f!) in ((+, TS.add!), (-, TS.subst!))
+                c1, c2 = zero(b), zero(b)
+                for k in 0:N
+                    f!(c1, a, b, k)
+                    f!(c2, b, a, k)
+                end
+                @test c1 == f(A, b) && c2 == f(b, A)
+            end
+            # Copies
+            c1 = zero(b)
+            for k in 0:N
+                TS.identity!(c1, a, k)
+            end
+            @test c1 == A
+            @test a == a0 && b == b0
+            # No allocations
+            for (f!, x, y) in ((TS.mul!, a, b), (TS.mul!, b, a), (TS.add!, a, b),
+                    (TS.add!, b, a), (TS.subst!, a, b), (TS.subst!, b, a))
+                allocs(f!, c1, x, y, N)                  # warm-up
+                @test allocs(f!, c1, x, y, N) == 0
+            end
+            allocs(TS.identity!, c1, a, N)               # warm-up
+            @test allocs(TS.identity!, c1, a, N) == 0
+        end
+        # The coefficients of `a` are converted to those of `c`; an InexactError is
+        # thrown if they are not representable, e.g. Float64 into Int
+        a, aI = as[1], as[2]
+        uI, vI = variables(Int, sp)
+        bIs = (Taylor1(collect(-N:0), N), Taylor1([k + k * uI - vI^2 for k in 0:N], N))
+        for b in bIs
+            for f! in (TS.mul!, TS.add!, TS.subst!)
+                @test_throws InexactError f!(zero(b), a, b, 1)
+                @test_throws InexactError f!(zero(b), b, a, 1)
+            end
+            @test_throws InexactError TS.identity!(zero(b), a, 1)
+            # Integer-valued coefficients are converted exactly
+            aF = Taylor1(float.(aI.coeffs), N)
+            c1, c2 = zero(b), zero(b)
+            for k in 0:N
+                TS.mul!(c1, aF, b, k)
+                TS.subst!(c2, b, aF, k)
+            end
+            @test c1 == aI * b && c2 == b - aI
+        end
+    end
 end
