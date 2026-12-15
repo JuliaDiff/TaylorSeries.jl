@@ -429,14 +429,15 @@ end
         sp = JetSpace(order = 3, variables = [:u, :v])
         u, v = variables(sp)
         N = 8
-        # `a` has Float64 coefficients; those of `b` are ComplexF64 or TaylorN{Float64}
-        a = Taylor1([cos(0.3k) / (1 + k) for k in 0:N], N)
+        # `a` has Float64 or Int coefficients; those of `b` are ComplexF64 or
+        # TaylorN{Float64}
+        as = (Taylor1([cos(0.3k) / (1 + k) for k in 0:N], N), Taylor1(collect(1:N+1), N))
         bs = (Taylor1([sin(0.7k) / (2 + k) + 0.5im for k in 0:N], N),
             Taylor1([sin(0.7k) + 0.5k * u - 0.25v^2 + u * v for k in 0:N], N))
         # `a` with the coefficients type of `b`
         embed(a, b) = Taylor1([a[k] + zero(b[0]) for k in eachindex(a)], order(a))
         allocs(f!, args...) = @allocated f!(args...)
-        for b in bs
+        for a in as, b in bs
             a0, b0, A = deepcopy(a), deepcopy(b), embed(a, b)
             # Products
             c1, c2 = zero(b), zero(b)
@@ -469,6 +470,26 @@ end
             end
             allocs(TS.identity!, c1, a, N)               # warm-up
             @test allocs(TS.identity!, c1, a, N) == 0
+        end
+        # The coefficients of `a` are converted to those of `c`; an InexactError is
+        # thrown if they are not representable, e.g. Float64 into Int
+        a, aI = as[1], as[2]
+        uI, vI = variables(Int, sp)
+        bIs = (Taylor1(collect(-N:0), N), Taylor1([k + k * uI - vI^2 for k in 0:N], N))
+        for b in bIs
+            for f! in (TS.mul!, TS.add!, TS.subst!)
+                @test_throws InexactError f!(zero(b), a, b, 1)
+                @test_throws InexactError f!(zero(b), b, a, 1)
+            end
+            @test_throws InexactError TS.identity!(zero(b), a, 1)
+            # Integer-valued coefficients are converted exactly
+            aF = Taylor1(float.(aI.coeffs), N)
+            c1, c2 = zero(b), zero(b)
+            for k in 0:N
+                TS.mul!(c1, aF, b, k)
+                TS.subst!(c2, b, aF, k)
+            end
+            @test c1 == aI * b && c2 == b - aI
         end
     end
 end
