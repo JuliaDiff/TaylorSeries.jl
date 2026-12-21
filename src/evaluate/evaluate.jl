@@ -242,6 +242,19 @@ function evaluate(a::TaylorN, vals::NTuple{N,<:AbstractSeries};
     return _evaluate(a, vals, Val(sorting))
 end
 
+function evaluate(a::TaylorN{T}, vals::AbstractVector{S};
+        sorting::Bool=_defaultsorting(T,S)) where {T<:AbstractFloat,S<:AbstractFloat}
+    # Keep floating-point vectors intact when evaluating each homogeneous polynomial.
+    # The vector method indexes the coefficient table from 1 and uses the element type
+    # for promotion. For unsorted sums keep the tuple reduction order.
+    if !sorting || firstindex(vals) != 1 || !isconcretetype(S)
+        return evaluate(a, (vals...,); sorting)
+    end
+    _is_scalar_space(a) && return _evaluate_scalar(constant_term(a), vals)
+    @assert get_numvars(a) == length(vals)
+    return _evaluate(a, vals, Val(true))
+end
+
 evaluate(a::TaylorN{T}, vals::AbstractVector{S}; sorting::Bool=_defaultsorting(T,S)) where
     {T<:NumberNotSeries, S<:Number} = evaluate(a, (vals...,); sorting)
 

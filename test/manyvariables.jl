@@ -1293,6 +1293,31 @@ end
 
 end
 
+@testset "TaylorN evaluation at floating-point vectors" begin
+    x, y = variables(JetSpace(order=4, variables=[:x, :y]))
+    p = 1 + x - y^2 + 2x^2*y - x^4
+    for T in (Float32, Float64, BigFloat)
+        q = convert(TaylorN{T}, p)
+        vals = T[0.5, -0.25]
+        @test (@inferred evaluate(q, vals)) == evaluate(q, Tuple(vals))
+        @test evaluate(q, view(vals, :)) == evaluate(q, Tuple(vals))
+        @test evaluate(p, vals) isa promote_type(Float64, T)
+        @test evaluate(p, vals) == evaluate(p, Tuple(vals))
+    end
+    @test_throws AssertionError evaluate(p, [1.0])
+
+    # Sorting needs one contribution per degree, not storage per nonzero term.
+    z = zero(p)
+    vals = [0.5, -0.25]
+    @test evaluate(z, vals) == 0.0
+    @test (@allocated evaluate(p, vals)) == (@allocated evaluate(z, vals))
+
+    # Adding the two small contributions first preserves their sum.
+    q = 1.0e16 + x + x^2
+    @test evaluate(q, [1.0, 0.0]) == 1.0e16 + 2
+    @test evaluate(q, [1.0, 0.0]; sorting=false) == 1.0e16
+end
+
 @testset "Shared pre-allocated evaluation auxiliaries" begin
     sp = JetSpace(order=2, variables=[:u, :v])
     u, v = variables(sp)
