@@ -3,6 +3,7 @@
 
 using TaylorSeries
 using Test
+using Random: Xoshiro
 
 @testset "Mutating functions" begin
     t1 = Taylor1(6)
@@ -208,4 +209,287 @@ using Test
     @test exp(log1p_t1tn) ≈ one_plus_small
     @test log1p(small_t1tn) ≈ log1p_t1tn
 
+end
+
+@testset "Specialized mutating functions" begin
+    # The in-place functions and the pair of functions (`s`, `c`) that each one computes
+    local SINCOS_INPLACE = ((TaylorSeries.sincos!, sin, cos),
+        (TaylorSeries.sincospi!, sinpi, cospi),
+        (TaylorSeries.sinhcosh!, sinh, cosh))
+
+    # n-th derivative at 0 of `f`, as a BigFloat
+    function deriv_at_zero(f, n::Int)
+        f === sin   && return BigFloat((0, 1, 0, -1)[mod(n, 4) + 1])
+        f === cos   && return BigFloat((1, 0, -1, 0)[mod(n, 4) + 1])
+        f === sinpi && return big(pi)^n * deriv_at_zero(sin, n)
+        f === cospi && return big(pi)^n * deriv_at_zero(cos, n)
+        f === sinh  && return BigFloat(isodd(n))
+        f === cosh  && return BigFloat(iseven(n))
+        throw(ArgumentError("unknown function $f"))
+    end
+
+    # Coefficient of `t^k * ξ_1^j_1 * ... * ξ_m^j_m` in the expansion of
+    # `f(cs * (t + ξ_1 + ... + ξ_m))`: `cs^n f^(n)(0) / (k! j_1! ... j_m!)`, with `n = k + Σ j_i`
+    function known_coeff(f, cs, k::Int, js::NTuple{N,Int}) where {N}
+        n = k + sum(js; init = 0)
+        den = factorial(big(k)) * prod(factorial(big(j)) for j in js; init = big(1))
+        return big(cs)^n * deriv_at_zero(f, n) / den
+    end
+
+    # All exponent tuples of `nv` variables with total degree ≤ `order`
+    monomials(nv::Int, order::Int) =
+        [js for js in Iterators.product(ntuple(_ -> 0:order, nv)...) if sum(js) ≤ order]
+
+
+    @testset "Test sincos!, sincospi!, sinhcosh! for Taylor1{Taylor1}" begin
+        # function barrier: `f!` varies in the loop below
+        allocs(f!, s, c, a, k) = @allocated f!(s, c, a, k)
+        for (f!, fs, fc) in SINCOS_INPLACE, cs in (0.5, 0.5f0, 0.5im),
+                (outer, inner) in ((1, 0), (7, 3), (20, 5))
+            R = typeof(cs)
+            tol = R <: Union{Float32, Complex{Float32}} ? 1e-5 : 1e-13
+            u = Taylor1(inner ≥ 1 ? [zero(R), cs] : [zero(R)], inner)
+            x = Taylor1([u, Taylor1([cs], inner)], outer)            # cs * (t + u)
+            s, c = zero(x), zero(x)
+            for k in eachindex(x)
+                f!(s, c, x, k)
+            end
+            @test all(isapprox(s[k][j], known_coeff(fs, cs, k, (j,)); atol = tol)
+                for k in 0:outer, j in 0:inner)
+            @test all(isapprox(c[k][j], known_coeff(fc, cs, k, (j,)); atol = tol)
+                for k in 0:outer, j in 0:inner)
+            allocs(f!, s, c, x, outer)                   # warm-up
+            @test allocs(f!, s, c, x, outer) == 0
+        end
+    end
+
+    @testset "Test _mul_scalar2_unchecked!" begin
+        sp = JetSpace(order = 4, variables = [:u, :v])
+        u, v = variables(sp)
+        rng = Xoshiro(20261107)
+        randtn() = sum(randn(rng) * u^i * v^j for i in 0:4 for j in 0:4-i)
+        function sprinkle_zeros!(x)
+            for q in eachindex(x)
+                hp = x.coeffs[q+1].coeffs
+                r = rand(rng)
+                r < 0.25 ? fill!(hp, 0.0) :
+                    r < 0.45 ? (hp[rand(rng, eachindex(hp))] = rand(rng, (0.0, -0.0))) : nothing
+            end
+            return x
+        end
+        bitequal(x, y) = all(q -> all(map(===, x[q].coeffs, y[q].coeffs)), eachindex(x))
+
+        # `pre * a`, coefficient by coefficient (what the kernel must reproduce with `pre`)
+        function prescaled(pre, a)
+            pa = zero(a)
+            for q in eachindex(a), m in eachindex(a.coeffs[q+1].coeffs)
+                pa.coeffs[q+1].coeffs[m] = pre * a.coeffs[q+1].coeffs[m]
+            end
+            return pa
+        end
+
+        for trial in 1:200, scalar in (3, 0, -1.5), pre in (nothing, pi)
+            a, b1, b2 = sprinkle_zeros!(randtn()), sprinkle_zeros!(randtn()), sprinkle_zeros!(randtn())
+            pa = isnothing(pre) ? a : prescaled(pre, a)
+            c1, c2 = randtn(), randtn()
+            d1, d2 = zero(c1), zero(c2)              # copies in the same space (no `deepcopy`)
+            TS.identity!(d1, c1)
+            TS.identity!(d2, c2)
+            for k in 0:4
+                TS._mul_scalar2_unchecked!(c1, c2, scalar, a, b1, b2, k, pre)
+                TS._mul_scalar_unchecked!(d1, scalar, pa, b1, k)
+                TS._mul_scalar_unchecked!(d2, scalar, pa, b2, k)
+            end
+            @test bitequal(c1, d1) && bitequal(c2, d2)
+        end
+    end
+
+    @testset "Test sincos!, sincospi!, sinhcosh! for Taylor1{TaylorN}" begin
+        # function barrier: `f!` varies in the loop below
+        allocs(f!, s, c, a, k) = @allocated f!(s, c, a, k)
+        for (f!, fs, fc) in SINCOS_INPLACE, cs in (0.5, 0.5im),
+                (jetorder, nv) in ((1, 1), (3, 2), (4, 3)), outer in (1, 7, 15)
+            sp = JetSpace(order = jetorder, variables = [Symbol(:ξ, i) for i in 1:nv])
+            x0 = cs * sum(variables(sp))
+            x = Taylor1([x0, cs + zero(x0)], outer)                  # cs * (t + Σ ξ_i)
+            x_copy = zero(x)
+            for k in eachindex(x)
+                TS.identity!(x_copy[k], x[k])
+            end
+            s, c = zero(x), zero(x)
+            for k in eachindex(x)
+                f!(s, c, x, k)
+            end
+            mons = monomials(nv, jetorder)
+            @test all(isapprox(getcoeff(s[k], js), known_coeff(fs, cs, k, js); atol = 1e-13)
+                for k in 0:outer, js in mons)
+            @test all(isapprox(getcoeff(c[k], js), known_coeff(fc, cs, k, js); atol = 1e-13)
+                for k in 0:outer, js in mons)
+            @test x == x_copy                                        # argument not modified
+            allocs(f!, s, c, x, outer)                   # warm-up
+            @test allocs(f!, s, c, x, outer) == 0
+        end
+
+        # mixed spaces: an error, before anything is modified
+        sp1 = JetSpace(order = 2, variables = [:u, :v])
+        sp2 = JetSpace(order = 2, variables = [:u, :v])
+        u1, _ = variables(sp1)
+        u2, _ = variables(sp2)
+        for (f!, _, _) in SINCOS_INPLACE
+            a1 = Taylor1([0.1 + u1, 0.5 * u1, 0.25 + u1], 2)
+            a2 = Taylor1([0.1 + u2, 0.5 * u2, 0.25 + u2], 2)
+            s, c = zero(a1), zero(a1)
+            f!(s, c, a1, 0)
+            @test_throws ArgumentError f!(s, c, a2, 1)
+        end
+    end
+
+    @testset "sincospi! for TaylorN" begin
+        for cs in (0.5, 0.5im), (jetorder, nv) in ((1, 1), (3, 2), (6, 3))
+            sp = JetSpace(order = jetorder, variables = [Symbol(:ξ, i) for i in 1:nv])
+            x = cs * sum(variables(sp))
+            x_copy = zero(x)
+            TS.identity!(x_copy, x)
+            s1, c1, s2, c2 = zero(x), zero(x), zero(x), zero(x)
+            for k in eachindex(x)
+                TS.sincospi!(s1, c1, x, k)
+            end
+            for k in eachindex(x)
+                TS.sincospi!(s2, c2, x, k)
+            end
+            mons = monomials(nv, jetorder)
+            @test all(isapprox(getcoeff(s1, js), known_coeff(sinpi, cs, 0, js); atol = 1e-13)
+                for js in mons)
+            @test all(isapprox(getcoeff(c1, js), known_coeff(cospi, cs, 0, js); atol = 1e-13)
+                for js in mons)
+            @test x == x_copy                                        # argument not modified
+            @test s1 == s2 && c1 == c2                               # same result when repeated
+        end
+    end
+
+    @testset "Test in-place elementary functions" begin
+        sp = JetSpace(order = 4, variables = [:u, :v])
+        u, v = variables(sp)
+        # one argument of each type, with constant term x0
+        args(x0) = (Taylor1([x0, 0.5, -0.25], 10),
+            x0 + 0.5u - 0.25v,
+            Taylor1([x0 + 0.5u - 0.25v, 0.5 + zero(u)], 10))
+        # a series like `x` whose number coefficients are all 7
+        garbage(x::Taylor1{Float64}) = Taylor1(fill(7.0, order(x) + 1), order(x))
+        garbage(x::TaylorN) = (y = zero(x); for hp in y.coeffs; hp.coeffs .= 7.0; end; y)
+        garbage(x::Taylor1{<:TaylorN}) =
+            Taylor1([garbage(x[0]) for _ in 0:order(x)], order(x))
+        allocs(f!, args...) = @allocated f!(args...)
+
+        # f!(c, a, k)
+        for f! in (TS.exp!, TS.expm1!, TS.log!, TS.log1p!), a in args(0.3)
+            a0, N = deepcopy(a), TS.order(a)
+            c1, c2 = zero(a), garbage(a)
+            for k in 0:N
+                f!(c1, a, k)
+                f!(c2, a, k)
+            end
+            @test c1 == c2
+            @test a == a0
+            allocs(f!, c1, a, N)                     # warm-up
+            @test allocs(f!, c1, a, N) == 0
+        end
+
+        # f!(s, c, a, k)
+        for f! in (TS.sincos!, TS.sincospi!, TS.sinhcosh!), a in args(0.3)
+            a0, N = deepcopy(a), TS.order(a)
+            s1, c1, s2, c2 = zero(a), zero(a), garbage(a), garbage(a)
+            for k in 0:N
+                f!(s1, c1, a, k)
+                f!(s2, c2, a, k)
+            end
+            @test s1 == s2 && c1 == c2
+            @test a == a0
+            allocs(f!, s1, c1, a, N)                 # warm-up
+            @test allocs(f!, s1, c1, a, N) == 0
+        end
+
+        # f!(c, a, r, k), with an auxiliary series r
+        for f! in (TS.tan!, TS.tanh!, TS.asin!, TS.acos!, TS.atan!, TS.asinh!, TS.acosh!,
+                TS.atanh!), a in args(f! === TS.acosh! ? 2.0 : 0.3)
+            a0, N = deepcopy(a), TS.order(a)
+            c1, r1, c2, r2 = zero(a), zero(a), garbage(a), garbage(a)
+            for k in 0:N
+                f!(c1, a, r1, k)
+                f!(c2, a, r2, k)
+            end
+            @test c1 == c2
+            @test a == a0
+            allocs(f!, c1, a, r1, N)                 # warm-up
+            @test allocs(f!, c1, a, r1, N) == 0
+        end
+    end
+
+    @testset "Mixed kernels: Taylor1 with scalar coefficients of another type" begin
+        sp = JetSpace(order = 3, variables = [:u, :v])
+        u, v = variables(sp)
+        N = 8
+        # `a` has Float64 or Int coefficients; those of `b` are ComplexF64 or
+        # TaylorN{Float64}
+        as = (Taylor1([cos(0.3k) / (1 + k) for k in 0:N], N), Taylor1(collect(1:N+1), N))
+        bs = (Taylor1([sin(0.7k) / (2 + k) + 0.5im for k in 0:N], N),
+            Taylor1([sin(0.7k) + 0.5k * u - 0.25v^2 + u * v for k in 0:N], N))
+        # `a` with the coefficients type of `b`
+        embed(a, b) = Taylor1([a[k] + zero(b[0]) for k in eachindex(a)], order(a))
+        allocs(f!, args...) = @allocated f!(args...)
+        for a in as, b in bs
+            a0, b0, A = deepcopy(a), deepcopy(b), embed(a, b)
+            # Products
+            c1, c2 = zero(b), zero(b)
+            for k in 0:N
+                TS.mul!(c1, a, b, k)
+                TS.mul!(c2, b, a, k)
+            end
+            @test c1 == c2 == A * b
+            # Additions and subtractions
+            for (f, f!) in ((+, TS.add!), (-, TS.subst!))
+                c1, c2 = zero(b), zero(b)
+                for k in 0:N
+                    f!(c1, a, b, k)
+                    f!(c2, b, a, k)
+                end
+                @test c1 == f(A, b) && c2 == f(b, A)
+            end
+            # Copies
+            c1 = zero(b)
+            for k in 0:N
+                TS.identity!(c1, a, k)
+            end
+            @test c1 == A
+            @test a == a0 && b == b0
+            # No allocations
+            for (f!, x, y) in ((TS.mul!, a, b), (TS.mul!, b, a), (TS.add!, a, b),
+                    (TS.add!, b, a), (TS.subst!, a, b), (TS.subst!, b, a))
+                allocs(f!, c1, x, y, N)                  # warm-up
+                @test allocs(f!, c1, x, y, N) == 0
+            end
+            allocs(TS.identity!, c1, a, N)               # warm-up
+            @test allocs(TS.identity!, c1, a, N) == 0
+        end
+        # The coefficients of `a` are converted to those of `c`; an InexactError is
+        # thrown if they are not representable, e.g. Float64 into Int
+        a, aI = as[1], as[2]
+        uI, vI = variables(Int, sp)
+        bIs = (Taylor1(collect(-N:0), N), Taylor1([k + k * uI - vI^2 for k in 0:N], N))
+        for b in bIs
+            for f! in (TS.mul!, TS.add!, TS.subst!)
+                @test_throws InexactError f!(zero(b), a, b, 1)
+                @test_throws InexactError f!(zero(b), b, a, 1)
+            end
+            @test_throws InexactError TS.identity!(zero(b), a, 1)
+            # Integer-valued coefficients are converted exactly
+            aF = Taylor1(float.(aI.coeffs), N)
+            c1, c2 = zero(b), zero(b)
+            for k in 0:N
+                TS.mul!(c1, aF, b, k)
+                TS.subst!(c2, b, aF, k)
+            end
+            @test c1 == aI * b && c2 == b - aI
+        end
+    end
 end

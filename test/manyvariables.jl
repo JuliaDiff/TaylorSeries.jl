@@ -54,40 +54,29 @@ using Test
     @test sp.pos_table[4][15] == 2
 
     default_space_warning = r"Updating TaylorSeries.default_space\[\]"
-    vars_w = @test_logs (:warn, default_space_warning) variables!("w", order=2,
-        numvars=2)
-    sp_w = TS.default_space[]
-    vars_w_same = @test_logs min_level=Base.CoreLogging.Warn variables!(:w, order=2,
-        numvars=2)
-    @test TS.default_space[] === sp_w
-    @test all(var -> var.space === sp_w, vars_w)
-    @test all(var -> var.space === sp_w, vars_w_same)
+    w = @test_logs (:warn, default_space_warning) variables!("w", order=2, numvars=2)
+    sp = TS.default_space[]
+    @test_logs variables!(:w, order=2, numvars=2)
+    w_int = @test_logs variables!(Int, :w, order=2, numvars=2)
+    @test TS.default_space[] === sp
+    @test w[1].space === w_int[1].space === sp
+    @test w[1] + w_int[2] == w[1] + w[2]
 
-    vars_wz = @test_logs (:warn, default_space_warning) variables!(["w", "z"],
-        order=2)
-    sp_wz = TS.default_space[]
-    vars_wz_same = @test_logs min_level=Base.CoreLogging.Warn variables!([:w, :z], order=2)
-    @test TS.default_space[] === sp_wz
-    @test all(var -> var.space === sp_wz, vars_wz)
-    @test all(var -> var.space === sp_wz, vars_wz_same)
+    wz = @test_logs (:warn, default_space_warning) variables!(["w", "z"], order=2)
+    @test_logs variables!([:w, :z], order=2)
+    wz_big = @test_logs variables!(BigInt, [:w, :z])
+    @test wz[1].space === wz_big[1].space === TS.default_space[]
+    @test_logs (:warn, default_space_warning) variables!("z w", order=2)
+    @test_logs (:warn, default_space_warning) variables!("z w", order=3)
 
-    vars_q = @test_logs (:warn, default_space_warning) variables!(Int, "q", order=2,
-        numvars=2)
-    sp_q = TS.default_space[]
-    vars_q_same = @test_logs min_level=Base.CoreLogging.Warn variables!(Int, :q, order=2,
-        numvars=2)
-    @test TS.default_space[] === sp_q
-    @test all(var -> var.space === sp_q, vars_q)
-    @test all(var -> var.space === sp_q, vars_q_same)
-
-    vars_wz_big = @test_logs (:warn, default_space_warning) variables!(BigInt, ["w", "z"],
-        order=2)
-    sp_wz_big = TS.default_space[]
-    vars_wz_big_same = @test_logs min_level=Base.CoreLogging.Warn variables!(BigInt, [:w, :z],
-        order=2)
-    @test TS.default_space[] === sp_wz_big
-    @test all(var -> var.space === sp_wz_big, vars_wz_big)
-    @test all(var -> var.space === sp_wz_big, vars_wz_big_same)
+    # An explicit setter must install the supplied object, even for equal spaces.
+    replacement = JetSpace(order=3, variables=[:z, :w])
+    @test replacement == TS.default_space[]
+    @test replacement !== TS.default_space[]
+    installed = @test_logs (:warn, default_space_warning) TS.set_default_space!(replacement)
+    @test installed === TS.default_space[] === replacement
+    @test first(variables()).space === replacement
+    @test_logs TS.set_default_space!(replacement)
 end
 
 @testset "Explicit JetSpaces" begin
@@ -97,7 +86,7 @@ end
 
     x, y, z = variables(sx)
     a, b = variables(sa)
-    x_equiv, y_equiv, z_equiv = variables(sx_equiv)
+    x_equiv = first(variables(sx_equiv))
 
     @test x.space === y.space === z.space === sx
     @test a.space === b.space === sa
@@ -106,8 +95,10 @@ end
     @test hash(sx) == hash(sx_equiv)
     @test sx !== sx_equiv
     @test sx != sa
-    @test x == x_equiv
-    @test x[1] == x_equiv[1]
+    @test sx != JetSpace(order=4, variables=[:x, :y, :z])
+    @test sx != JetSpace(order=5, variables=[:y, :x, :z])
+    @test x != x_equiv
+    @test x[1] != x_equiv[1]
     @test_throws ArgumentError x + x_equiv
     @test order(x) == order(sx)
     x_low_order = variables(sx, order=2)[1]
@@ -119,6 +110,34 @@ end
     @test length.(sx.mul_table) == [4, 3, 2, 1]
     @test length(sa.mul_table) == 2
     @test length.(sa.mul_table) == [2, 1]
+    spaces = Dict(sx => 1)
+    for degree_a in 1:order(sx)-1, degree_b in 1:order(sx)-degree_a
+        table = TaylorSeries._init_output_major_product_table!(sx, degree_a, degree_b)
+        num_a = sx.size_table[degree_a+1]
+        num_b = sx.size_table[degree_b+1]
+        num_c = sx.size_table[degree_a+degree_b+1]
+        @test table.right_bits == ndigits(num_b, base=2)
+        @test length(table.output_offsets) == num_c + 1
+        @test length(table.output_pairs) == num_a * num_b
+        mask = (one(UInt32) << table.right_bits) - one(UInt32)
+        seen = falses(num_a * num_b)
+        consistent = true
+        for pos in 1:num_c
+            group = table.output_pairs[table.output_offsets[pos]:(table.output_offsets[pos+1]-1)]
+            nas = Int.(group .>> table.right_bits)
+            nbs = Int.(group .& mask)
+            pair_ids = @. (nas - 1) * num_b + nbs
+            consistent &= all(1 .≤ nas .≤ num_a) && all(1 .≤ nbs .≤ num_b)
+            consistent &= all(table.input_positions[pair_ids] .== pos)
+            consistent &= issorted(pair_ids)
+            seen[pair_ids] .= true
+        end
+        @test consistent
+        @test all(seen)
+    end
+    # Only sx has populated its multiplication tables.
+    @test isequal(sx, sx_equiv)
+    @test spaces[sx_equiv] == 1
     shown_sx = sprint(show, sx)
     @test occursin("JetSpace", shown_sx)
     @test occursin("Expansion order:", shown_sx)
@@ -142,6 +161,15 @@ end
     @test_throws ArgumentError x + a
     @test_throws ArgumentError x * a
 
+    x32, y32, _ = variables(Float32, sx)
+    vals64 = variables(Float64, sx) .+ [0.1, 0.2, 0.3]
+    explicit_space_src = [x32 + y32^2]
+    explicit_space_dest = [zero(vals64[1])]
+    evaluate!(explicit_space_src, vals64, explicit_space_dest; sorting=false)
+    @test explicit_space_dest[1] == vals64[1] + vals64[2]^2
+    @test evaluate(explicit_space_src, vals64; sorting=false) == explicit_space_dest
+    @test evaluate(explicit_space_src[1], vals64; sorting=false) == explicit_space_dest[1]
+
     old_default_space = TS.default_space[]
     dx, dy = variables()
     new_default_space = JetSpace(order=4, variables=[:δx, :δy, :δz])
@@ -161,6 +189,262 @@ end
     ty = Taylor1([y, z], 2)
     @test (tx + ty)[0].space === sx
     @test (tx * ty)[0].space === sx
+
+    @testset "Test _scalar_space and adopt" begin
+        variables!("x", order=4, numvars=2, nowarn=true)
+        spA = JetSpace(order=4, variables=["a", "b"])
+        spB = JetSpace(order=4, variables=["a", "b"])        # equal content, different object
+        a, b = variables(spA)
+        p, _ = variables(spB)
+
+        # --- item 1: convert goes to the scalar space, never to default_space
+        c = convert(TaylorN{Float64}, 1.0)
+        @test TS.space(c) === TS._scalar_space[]
+        @test TS.space(convert(HomogeneousPolynomial{Float64}, 2.0)) === TS._scalar_space[]
+        @test order(c) == 0
+
+        # scalar meets a real space: result lives in the real space
+        @test TS.space(a + c) === spA
+        @test TS.space(c * a) === spA
+        @test (a + c)[0][1] == 1.0 && (a + c)[1][1] == 1.0
+        # ... but two non-scalar spaces still do not mix, even with equal content
+        @test_throws ArgumentError a + p
+        @test_throws ArgumentError TaylorN(spA, 1.0, 0) + p      # explicit order-0 is NOT a wildcard
+
+        # array literals and Taylor1 containers
+        t = Taylor1([a, 1.0])
+        @test all(TS.space(t[k]) === spA for k in 0:1)
+        @test order(t[1]) == 0                                   # converted constants stay order 0 (wildcard)
+        # a Taylor1 built from a type is made of constants: it takes the space of the other operand
+        tt = Taylor1(TaylorN{Float64}, 3)
+        @test TS.space((tt + a)[0]) === spA
+        @test TS.space((a * tt)[1]) === spA
+        @test TS.space((tt * Taylor1([a, a]))[1]) === spA
+        tt[0] = a                                                # first non-scalar insertion fixes the space
+        @test all(TS.space(tt[k]) === spA for k in 0:3)
+        @test TS.space((Taylor1([a, a]) + Taylor1(convert(TaylorN{Float64}, 2.0), 1))[0]) === spA
+        @test_throws ArgumentError Taylor1([a, p])               # mixed non-scalar spaces rejected
+
+        # --- item 2: no aliasing in the vector constructor
+        ξ = a + 1
+        s = Taylor1([ξ, ξ, ξ])
+        @test s.coeffs[1] !== s.coeffs[2] && s.coeffs[2] !== s.coeffs[3]
+        s2 = Taylor1(fill(ξ, 3))
+        @test s2.coeffs[1] !== s2.coeffs[2] && s2.coeffs[2] !== s2.coeffs[3]
+        s2[1][0][1] = 99.0                                       # in-place write: only one slot changes
+        @test s2[0][0][1] != 99.0 && s2[2][0][1] != 99.0 && ξ[0][1] != 99.0
+        # repeated objects are found for short and for long vectors, adjacent or not
+        big = Taylor1(fill(ξ, 100))
+        @test allunique(map(objectid, big.coeffs))
+        vv = [ξ; [a + i for i in 1:60]; ξ]
+        tv = Taylor1(vv)
+        @test tv.coeffs[1] === ξ && tv.coeffs[end] !== ξ && allunique(map(objectid, tv.coeffs))
+        @test Taylor1([ξ, a, ξ]).coeffs[3] !== ξ
+        # an object that appears only once is stored without copying (no cost)
+        η = a + 2
+        @test Taylor1([η, ξ]).coeffs[1] === η
+
+        # --- item 3: setindex!(::TaylorN, ::HomogeneousPolynomial, n) copies
+        f = a + b
+        h = HomogeneousPolynomial(spA, [3.0, 4.0], 1)
+        f[1] = h
+        @test f[1] !== h
+        h[1] = -1.0
+        @test f[1][1] == 3.0
+        # Taylor1{TaylorN} setindex!: adopts scalars, copies, checks
+        s[1] = convert(TaylorN{Float64}, 5.0)
+        @test TS.space(s[1]) === spA && s[1][0][1] == 5.0
+        @test_throws ArgumentError (s[2] = p)
+
+        # --- Taylor1(x, order): zero-filled slots are distinct objects (unchanged behaviour)
+        z = Taylor1(zero(a), 3)
+        @test z.coeffs[2] !== z.coeffs[3] && z.coeffs[3] !== z.coeffs[4]
+
+        # --- evaluate with scalar-space objects
+        @test evaluate(c, (1.0, 2.0)) == 1.0
+        @test evaluate(c, [1.0, 2.0]) == 1.0
+        @test evaluate(convert(HomogeneousPolynomial{Float64}, 3.0), (1.0, 2.0)) == 3.0
+        @test evaluate(a + b, [convert(TaylorN{Float64}, 1.0), b]) isa TaylorN   # scalar value is embedded
+        @test TS.space(evaluate(a + b, [convert(TaylorN{Float64}, 1.0), b])) === spA
+
+        # --- equality and division with scalar-space operands
+        @test c == 1.0 && c == TaylorN(1.0, 3)
+        @test (a + c) == (a + 1.0)
+        @test (a + c) / c == a + 1.0
+        @test TS.space((a + c) / c) === spA
+        @test TS.space(c / (a + c)) === spA
+        @test TS._jetspace(Taylor1(5)) === TS._scalar_space[]    # no error on space-less series
+        @test TS._embed_scalar(a, spB) === a                           # non-scalar spaces are never changed
+
+        # --- TaylorN{Taylor1}: assigning a Taylor1 stays in the space of the TaylorN
+        v = TaylorN(spA, Taylor1([1.0, 2.0]), 2)
+        v[0] = Taylor1([3.0, 4.0])
+        @test TS.space(v[0]) === spA && v[0][1] == Taylor1([3.0, 4.0])
+        @test TS.space(exp(v)) === spA
+
+        # --- documented behaviour: promote with 2 arguments keeps the space of the series, while
+        # n-ary `promote` and array literals use `convert`, i.e. the scalar space. The raw
+        # (kernel) check is strict, so it rejects the scalar-space entry; `_common_space` accepts it.
+        @test isnothing(TS._check_same_space(promote(a, 0)...))
+        @test_throws ArgumentError TS._check_same_space(promote(a, a, 0)...)
+        E = [a, a, 0]
+        @test TS.space(E[3]) === TS._scalar_space[]
+        @test_throws ArgumentError TS._check_same_space(E...)
+        @test TS._common_space(TS._scalar_space[], E) === spA
+        @test TS.space(sum(E)) === spA                           # entry points embed the scalar
+
+        # --- comparability with previous behaviour (same space, nothing changes)
+        @test (a + b)*(a - b) == a^2 - b^2
+    end
+
+    @testset "Tests with mixed JetSpaces" begin
+        ordN = 4
+        sp  = JetSpace(5, ["a", "b"])
+        sp2 = JetSpace(5, ["c", "d"])       # same shape as sp, different space
+        ξ = TaylorN(sp,  1, order=ordN)
+        η = TaylorN(sp2, 1, order=ordN)
+        ζ = TaylorN(sp2, 2, order=ordN)
+        x    = Taylor1([1+ξ, 2ξ, ξ^2], 2)
+        # Not accepted by Taylor1 constructor, because mixed JetSpaces
+        @test_throws ArgumentError Taylor1([1+ξ, η, ξ], 2)
+        # Accepted by Taylor1, but mixed, due to setindex!
+        xmix = deepcopy(x)
+        xmix.coeffs[2] = η
+
+        @testset "Promotion uses the space of the operands" begin
+            y  = Taylor1([TaylorN(sp, float(k), ordN) for k in 1:6])    # order 5
+            t  = Taylor1([1.0, 2.0, 3.0, 4.0])                          # order 3
+            ti = Taylor1([1, 2, 3, 4])
+            tl = Taylor1([TaylorN(sp, c, ordN) for c in t.coeffs])      # lifted by hand
+
+            a, b = promote(t, y)
+            @test a isa Taylor1{TaylorN{Float64}} && b isa Taylor1{TaylorN{Float64}}
+            @test all(space(a[k]) === sp for k in eachindex(a))
+            @test reverse(promote(y, t)) == (a, b)
+
+            tN = t + zero(y)
+            @test all(space(tN[k]) === sp for k in eachindex(tN))
+            @test tN == tl + zero(y)
+            for op in (+, -), u in (t, ti)
+                @test op(u, y) == op(tl, y)
+                @test op(y, u) == op(y, tl)
+                @test order(op(u, y)) == order(t)
+            end
+            @test t * y == tl * y
+            @test y / (1 + t) == y / (1 + tl)
+
+            # scalars
+            @test space(promote(ξ, 2.0)[2]) === sp
+            @test all(space(c) === sp for c in promote(x, 2.0)[2].coeffs)
+        end
+
+        @testset "convert keeps the space" begin
+            hp = HomogeneousPolynomial(sp, Int, 1)
+            @test space(convert(TaylorN{Float64}, hp))   === sp
+            @test space(convert(TaylorN{Int}, hp))       === sp
+            @test space(convert(TaylorN{Float64}, [hp])) === sp
+            @test space(convert(TaylorN{Int}, [hp]))     === sp
+            @test space(convert(TaylorN{Float64}, ξ))    === sp
+
+            r = convert(TaylorN{Taylor1{Float64}}, x)
+            @test space(r) === sp
+            @test convert(Taylor1{TaylorN{Float64}}, r) == x
+            @test_throws ArgumentError convert(TaylorN{Taylor1{Float64}}, xmix)
+        end
+
+        @testset "setindex! on Taylor1{TaylorN}" begin
+            y = deepcopy(x)
+            @test_throws ArgumentError (y[1] = η)
+            @test_throws ArgumentError (y[0:1] = η)
+            @test_throws ArgumentError (y[:] = [ξ, η, ξ])
+
+            # assigned coefficients are copies (no aliasing)
+            w = 1 + ξ
+            y[1] = w
+            w[0][1] = 5.0
+            @test y[1] == 1 + ξ
+            y[0:1] = w
+            @test y[0] !== y[1]
+        end
+
+        @testset "Addition and subtraction" begin
+            y = Taylor1([η, η, η], 2)
+            @test_throws ArgumentError x + xmix
+            @test_throws ArgumentError x - xmix
+            @test_throws ArgumentError TaylorSeries.add!(zero(x), x, y, 0)
+            @test_throws ArgumentError TaylorSeries.subst!(zero(x), x, y, 0)
+        end
+
+        @testset "Multiplication, division, powers" begin
+            # products with HomogeneousPolynomial{Taylor1} / TaylorN{Taylor1} keep the space
+            hpt = HomogeneousPolynomial(sp, [Taylor1(2), Taylor1(2)], 1)
+            ξt  = TaylorN(sp, [hpt], ordN)
+            @test space(2.0 * hpt) === sp
+            @test space(Taylor1(2) * hpt) === sp
+            @test space(2.0 * ξt) === sp
+            @test space(Taylor1(2) * ξt) === sp
+
+            @test_throws ArgumentError x * xmix
+            @test_throws ArgumentError x / xmix
+            @test_throws ArgumentError ξ / xmix
+            @test_throws ArgumentError TaylorSeries.mul!(zero(x), x, xmix, 1)
+            @test_throws ArgumentError TaylorSeries.mul!(zero(x), 2.0, xmix, 1)
+            @test_throws ArgumentError TaylorSeries.mul!(zero(x), x, xmix)
+            @test_throws ArgumentError TaylorSeries.div!(zero(x), xmix, 2.0, 1)
+            @test_throws ArgumentError TaylorSeries.sqr!(zero(ξ), η, 0.0, 1)
+            @test_throws ArgumentError TaylorSeries.sqrt!(zero(ξ), 1+η, zero(ξ), 1)
+        end
+
+        @testset "p == 1 powers: copies in the same space" begin
+            hp = HomogeneousPolynomial(sp, Float64, 1)
+            for u in (hp, 1 + ξ)
+                for v in (Base.power_by_squaring(u, 1), u^1)
+                    @test space(v) === sp
+                    @test v == u
+                    @test v.coeffs !== u.coeffs
+                end
+            end
+            t = Taylor1(3)
+            v = Base.power_by_squaring(t, 1)
+            @test v == t && v.coeffs !== t.coeffs
+        end
+
+        @testset "Division regressions" begin
+            # TaylorN{Int} / TaylorN{Int} promotes to Float64
+            ξi = TaylorN(sp, Int, 1, order=ordN)
+            @test (1 + ξi) / (2 + ξi) == (1 + ξ) / (2 + ξ)
+            # TaylorN / Taylor1{TaylorN} has the Taylor1 order of the denominator
+            r = (1 + ξ) / x
+            @test order(r) == order(x)
+            @test r == Taylor1(1 + ξ, order(x)) / x
+        end
+
+        @testset "Evaluation and inverse_map" begin
+            @test_throws ArgumentError evaluate(ξ, (ξ, η))
+            @test_throws ArgumentError evaluate(xmix, 1, ξ)
+            @test_throws ArgumentError evaluate(Taylor1(2), xmix)
+            # non-singular Jacobian, so only the space check can make this throw
+            @test_throws ArgumentError TaylorSeries.inverse_map([ξ, ζ])
+        end
+
+        @testset "identity! and one!" begin
+            @test_throws ArgumentError TaylorSeries.identity!(zero(ξ), η)
+            @test_throws ArgumentError TaylorSeries.identity!(zero(x), xmix)   # Taylor1{TaylorN}
+
+            # one! on nested series: only the constant coefficient is one
+            y = deepcopy(x)
+            TaylorSeries.one!(y)
+            @test y == one(y)
+            TaylorSeries.one!(y)
+            @test y == one(y)
+
+            # one!(c, a, 0) with c[0] of lower inner order than a[0]
+            a2 = Taylor1([Taylor1(3), Taylor1(3)], 1)
+            c2 = Taylor1([Taylor1(1), Taylor1(1)], 1)
+            TaylorSeries.one!(c2, a2, 0)
+            @test c2[0] == one(c2[0])
+        end
+    end
 end
 
 @testset "Tests for HomogeneousPolynomial and TaylorN" begin
@@ -200,7 +484,7 @@ end
     @test get_variable_symbols() == [:x, :y]
     @test get_variable_symbols() == [:x, :y]
     @test TS.lookupvar(:x) == 1
-    @test TS.lookupvar(:α) == 0
+    @test TS.lookupvar(TS.default_space[], :α) == 0
     @test TS.get_variable_names() == ["x", "y"]
     @test x == HomogeneousPolynomial(Float64, 1)
     @test x == HomogeneousPolynomial(1)
@@ -287,31 +571,31 @@ end
     zeroT = zero( TaylorN([xH],1) )
     @test findfirst(zeroT) == findlast(zeroT) == -1
     @test (@inferred imag(xT)) == (zeroT)
-    @test zeroT.coeffs == zeros(HomogeneousPolynomial{Int}, 1)
+    @test zeroT.coeffs == zeros(HomogeneousPolynomial{Int}, 2)
     @test size(xH) == (2,)
     @test firstindex(xH) == 1
     @test lastindex(yH) == 2
-    @test length(zeros(HomogeneousPolynomial{Int}, 1)) == 2
+    @test length(zeros(HomogeneousPolynomial{Int}, 1)) == 1
     @test one(HomogeneousPolynomial(1,1)) == HomogeneousPolynomial([1,1])
     uT = one(convert(TaylorN{Float64},yT))
     @test uT == one(HomogeneousPolynomial)
     @test uT == convert(TaylorN{Float64},uT)
     @test zeroT[0] == HomogeneousPolynomial(0, 0)
     @test uT[0] == HomogeneousPolynomial(1, 0)
-    @test ones(xH,1) == [1, xH+yH]
+    @test TS._ones(xH,1) == [1, xH+yH]
     if VERSION < v"1.11"
-        @test typeof(ones(xH,2)) ==
+        @test typeof(TS._ones(xH,2)) ==
             FixedSizeArray{HomogeneousPolynomial{Int},1,Vector{HomogeneousPolynomial{Int}}}
     else
-        @test typeof(ones(xH,2)) ==
+        @test typeof(TS._ones(xH,2)) ==
             FixedSizeArray{HomogeneousPolynomial{Int},1,Memory{HomogeneousPolynomial{Int64}}}
     end
-    @test length(ones(xH,2)) == 3
+    @test length(TS._ones(xH,2)) == 3
     @test ones(HomogeneousPolynomial{Complex{Int}},0) ==
-        [HomogeneousPolynomial([complex(1,0)], 0)]
+        HomogeneousPolynomial{Complex{Int}}[]
     @test !isnan(uT)
     @test TS.fixorder(xH,yH) == (xH,yH)
-    @test_throws AssertionError TS.fixorder(zeros(xH,0)[1],yH)
+    @test_throws AssertionError TS.fixorder(TS._zeros(xH,0)[1],yH)
 
     @testset "Lexicographic order" begin
         @test HomogeneousPolynomial([2.1]) > 0.5 * xH > yH > xH^2
@@ -392,6 +676,12 @@ end
     @test (1/(1-xT))[3] == HomogeneousPolynomial([1.0],3)
     @test xH^20 == HomogeneousPolynomial([0], order())
     @test (yT/(1-xT))[4] == xH^3 * yH
+    @test round(1.0 + xT, RoundNearest) === round(1.0 + yT, RoundNearest) === round(1.0, RoundNearest)
+    @test round(Int, 1.0 + xT) === round(Int, 1.0 + yT) === round(Int, 1.0)
+    @test ceil(1.0 + xT) === ceil(1.0 + yT) === ceil(1.0)
+    @test ceil(Int, 1.0 + xT) === ceil(Int, 1.0 + yT) === ceil(Int, 1.0)
+    @test floor(1.0 + xT) === floor(1.0 + yT) === floor(1.0)
+    @test floor(Int, 1.0 + xT) === floor(Int, 1.0 + yT) === floor(Int, 1.0)
     @test mod(1+xT,1) == +xT
     @test (rem(1+xT,1))[0] == 0
     @test mod(1+xT,1.0) == +xT
@@ -542,7 +832,7 @@ end
     @test q[1] == pol[1]
     @test q[end] == pol[end]
     q[:] .= pol.coeffs
-    zHall = zeros(HomogeneousPolynomial{Float64}, order(q))
+    zHall = zeros(HomogeneousPolynomial{Float64}, order(q)+1)
     q[:] .= zHall
     @test q[:] == zHall
     q[:] .= pol.coeffs
@@ -620,12 +910,23 @@ end
     @test evaluate(ptxy, :x₁, xT) == ptxy
     @test evaluate(ptxy, 1, 1-yT) ≈ 4/3 + zero(yT)
     v = zeros(Int, 2)
-    @test isnothing(evaluate!([xT, yT], ones(Int, 2), v))
+    xyT = [xT, yT]
+    ones_int = ones(Int, 2)
+    @test isnothing(evaluate!(xyT, ones_int, v))
     @test v == ones(2)
-    @test isnothing(evaluate!([xT, yT][1:2], ones(Int, 2), v))
+    @test isnothing(evaluate!(xyT, ones_int, v; sorting=false))
+    eval_allocs(x, vals, dest) = @allocated evaluate!(x, vals, dest; sorting=false)
+    @test eval_allocs(xyT, ones_int, v) == 0
+    @test isnothing(evaluate!(xyT[1:2], ones_int, v))
     @test v == ones(2)
     A_TN = [xT 2xT 3xT; yT 2yT 3yT]
     @test evaluate(A_TN, ones(2)) == [1.0 2.0 3.0; 1.0 2.0 3.0]
+    @test evaluate(A_TN, (1.0, 2.0)) == [1.0 2.0 3.0; 2.0 4.0 6.0]
+    A_TN_dest = zeros(2, 3)
+    @test isnothing(evaluate!(A_TN, ones(2), A_TN_dest))
+    @test A_TN_dest == evaluate(A_TN, ones(2))
+    @test isnothing(evaluate!(A_TN, ones(2), A_TN_dest; sorting=false))
+    @test A_TN_dest == evaluate(A_TN, ones(2); sorting=false)
     @test evaluate(A_TN) == [0.0 0.0 0.0; 0.0 0.0 0.0]
     @test A_TN() == [0.0  0.0  0.0; 0.0  0.0  0.0]
     @test (view(A_TN,:,:))() == [0.0 0.0 0.0; 0.0 0.0 0.0]
@@ -985,16 +1286,81 @@ end
         r = [zero(x[1]) for _ in 1:n] # output vector
         radntn!.(v)
         x1 = randn(4) .+ x
+        x1_tuple = (x1...,)
+        valscache = [zero(val) for val in x1_tuple]
+        aux = zero(r[1])
         # warmup
-        evaluate!(v, (x1...,), r)
+        evaluate!(v, x1_tuple, r)
+        evaluate!(v, x1_tuple, r, valscache, aux)
         # call twice to make sure `r` is reset on second call
-        evaluate!(v, (x1...,), r)
-        r2 = evaluate.(v, Ref(x1))
+        evaluate!(v, x1_tuple, r)
+        @test (@allocated evaluate!(v, x1_tuple, r, valscache, aux)) == 0
+        r2 = evaluate(v, x1)
+        @test r2 == evaluate.(v, Ref(x1))
+        @test r2 == evaluate(v, x1_tuple)
         @test r == r2
         @test iszero(norm(r-r2, Inf))
+        evaluate!(v, x1_tuple, r, valscache, aux; sorting=true)
+        @test r == evaluate(v, x1; sorting=true)
+        @test_throws DimensionMismatch evaluate!(v[1], (x1[1],), r[1],
+            valscache, aux)
+        @test_throws DimensionMismatch evaluate!(v, x1_tuple, TaylorN{Float64}[])
+        aliased_cache = [zero(val) for val in x1_tuple]
+        aliased_cache[1] = x1_tuple[1]
+        @test_throws ArgumentError evaluate!(v[1], x1_tuple, r[1],
+            aliased_cache, aux)
+        @test_throws ArgumentError evaluate!(v[1], x1_tuple, v[1],
+            valscache, aux)
 
     end
 
+end
+
+@testset "Shared pre-allocated evaluation auxiliaries" begin
+    sp = JetSpace(order=2, variables=[:u, :v])
+    u, v = variables(sp)
+    src = [u + v^2, 2u - v]
+    vals = (1 + u, 2 + v)
+    valscache = [zero(u), zero(v)]
+    aux = zero(u)
+    dest = [one(u), one(v)]
+
+    for sorting in (false, true)
+        @test isnothing(evaluate!(src, vals, dest, valscache, aux; sorting))
+        @test dest == evaluate(src, vals; sorting)
+        # Repeated calls and array views reuse the same auxiliaries.
+        @test isnothing(evaluate!(view(src, :), vals, view(dest, :),
+            valscache, aux; sorting))
+        @test dest == evaluate(view(src, :), vals; sorting)
+        before = deepcopy(dest)
+        @test_throws DimensionMismatch evaluate!(src, vals, dest,
+            valscache[1:1], aux; sorting)
+        @test_throws ArgumentError evaluate!(src, vals, dest,
+            [valscache[1], valscache[1]], aux; sorting)
+        @test_throws ArgumentError evaluate!(src, vals, dest,
+            [vals[2], valscache[2]], aux; sorting)
+        @test_throws ArgumentError evaluate!(src, vals, dest,
+            valscache, vals[1]; sorting)
+        @test_throws DimensionMismatch evaluate!(src, vals, dest,
+            valscache, TaylorN(sp, 0.0, 1); sorting)
+        @test dest == before
+
+        # An invalid later element must be detected before the first is changed.
+        bad_dest = [one(u), TaylorN(sp, 1.0, 1)]
+        @test_throws DimensionMismatch evaluate!(src, vals, bad_dest,
+            valscache, aux; sorting)
+        @test bad_dest[1] == one(u)
+        bad_dest = [one(u), vals[1]]
+        @test_throws ArgumentError evaluate!(src, vals, bad_dest,
+            valscache, aux; sorting)
+        @test bad_dest[1] == one(u)
+        bad_src = [src[1], valscache[1]]
+        @test_throws ArgumentError evaluate!(bad_src, vals, dest,
+            valscache, aux; sorting)
+        @test dest == before
+    end
+    @test isnothing(evaluate!(TaylorN{Float64}[], vals, TaylorN{Float64}[],
+        valscache, aux))
 end
 
 @testset "Integrate for several variables" begin

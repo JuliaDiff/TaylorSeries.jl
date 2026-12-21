@@ -126,6 +126,12 @@ using Test
         @test -2*tN1 < -tN1^2 ≤ 0
     end
 
+    @test round(tN1 + 1.0, RoundDown) === round(t1N + 1.0, RoundDown) === round(1.0, RoundDown)
+    @test round(Int, tN1 + 1.0) === round(Int, t1N + 1.0) === round(Int, 1.0)
+    @test ceil(tN1 + 1.0) === ceil(t1N + 1.0) === ceil(1.0)
+    @test ceil(Int, tN1 + 1.0) === ceil(Int, t1N + 1.0) === ceil(Int, 1.0)
+    @test floor(tN1 + 1.0) === floor(t1N + 1.0) === floor(1.0)
+    @test floor(Int, tN1 + 1.0) === floor(Int, t1N + 1.0) === floor(Int, 1.0)
     @test mod(tN1+1,1.0) == 0+tN1
     @test mod(tN1-1.125,2) == 0.875+tN1
     @test (rem(tN1+1.125,1.0))[0][1] == 0.125 + t
@@ -160,8 +166,28 @@ using Test
     @test string(evaluate(t1N^2, 1.0)) == " 1.0 + 2.0 x₁ + 1.0 x₁² + 2.0 x₂² + 𝒪(‖x‖³)"
     @test string((t1N^(2//1))(1.0)) == " 1.0 + 2.0 x₁ + 1.0 x₁² + 2.0 x₂² + 𝒪(‖x‖³)"
     v = TaylorN.(zeros(Float64, 2), 2)
-    @test isnothing(evaluate!([t1N, t1N^2], 0.0, v))
+    vt1N = [t1N, t1N^2]
+    @test eltype(evaluate(vt1N, 0.5im)) == TaylorN{ComplexF64}
+    @test isnothing(evaluate!(vt1N, 0.0, v))
     @test v == [TaylorN(1), TaylorN(1)^2]
+    evaluate!(vt1N, 0.5, v)
+    @test v == evaluate(vt1N, 0.5)
+    @test (@allocated evaluate!(vt1N, 0.5, v)) == 0
+    δtN = 0.5 + t1N[0]
+    auxN = zero(v[1])
+    evaluate!(vt1N, δtN, v)
+    @test v == evaluate(vt1N, δtN)
+    evaluate!(vt1N, δtN, v, auxN)
+    @test v == evaluate(vt1N, δtN)
+    @test (@allocated evaluate!(vt1N, δtN, v, auxN)) == 0
+    mixedN_constant = TaylorN(t1N[0].space, 1.0, 0)
+    mixedN = Taylor1([mixedN_constant, t1N[0]], 1)
+    evaluate!(mixedN, 1 + t1N[0], v[1], auxN)
+    @test v[1] == evaluate(mixedN, 1 + t1N[0])
+    limitedN_coeff = TaylorN(t1N[0].space, 1.0, 1)
+    limitedN = Taylor1([limitedN_coeff, t1N[0]], 1)
+    @test_throws DimensionMismatch evaluate!(limitedN, 0.5, v[1])
+    @test_throws DimensionMismatch evaluate!(limitedN, 1 + t1N[0], v[1], auxN)
     @test tN1() == t
     @test evaluate(tN1, :x₁ => 1.0) == TaylorN([HomogeneousPolynomial([1.0+t]), zero(xHt), yHt^2])
     @test evaluate(tN1, 1, 1.0) == TaylorN([HomogeneousPolynomial([1.0+t]), zero(xHt), yHt^2])
@@ -390,6 +416,13 @@ using Test
     @test x(δx) == eval_x_δx
     evaluate!(x,δx,x0)
     @test x0 == eval_x_δx
+    δx_num = rand(4)
+    eval_x_δx_num = evaluate.(x, Ref(δx_num))
+    @test evaluate(x, δx_num) == eval_x_δx_num
+    @test evaluate(x, (δx_num...,)) == eval_x_δx_num
+    x0_num = similar(eval_x_δx_num)
+    evaluate!(x, δx_num, x0_num)
+    @test x0_num == eval_x_δx_num
     @test typeof(evaluate(x[1],δx)) == Taylor1{Float64}
     @test x() == map(y->y[0][1], x)
     for i in eachindex(x)
@@ -519,6 +552,34 @@ using Test
     @test x[1] == sin(dq[1]*dq[2])
     @test x[1] !== sin(dq[1]*dq[2])
 
+    @testset "Promotion of Taylor1 with Taylor1{TaylorN} in a non-default JetSpace" begin
+        sploc = JetSpace(4, ["x"])   # ADAPT: any space different from TS.default_space
+        ordN = 4
+        x  = Taylor1([TaylorN(sploc, float(k+1), ordN) for k in 0:4]) # order 5
+        t  = Taylor1([1.0, 2.0, 3.0, 4.0])                            # order 3
+        ti = Taylor1([1, 2, 3, 4])                                    # Int coeffs
+        tl = Taylor1([TaylorN(sploc, c, ordN) for c in t.coeffs])     # t lifted by hand
+        @test sploc !== TS.default_space[]
+
+        # promote itself
+        a, b = promote(t, x)
+        @test a isa Taylor1{TaylorN{Float64}} && b isa Taylor1{TaylorN{Float64}}
+        @test all(space(a[k]) === sploc for k in eachindex(a))
+        @test reverse(promote(x, t)) == (a, b)
+
+        # the original bug
+        tN = t + zero(x)
+        @test all(space(tN[k]) === sploc for k in eachindex(tN))
+        @test tN == tl + zero(x)
+        for op in (+, -), u in (t, ti)
+            @test op(u, x) == op(tl, x)
+            @test op(x, u) == op(x, tl)
+            @test order(op(u, x)) == order(u)
+        end
+        @test t * x == tl * x
+        @test x / (1 + t) == x / (1 + tl)
+    end
+
     @testset "Test Base.float overloads for Taylor1 and TaylorN mixtures" begin
         q = variables(Int)
         x1N = Taylor1(q)
@@ -553,6 +614,53 @@ end
     titii = ti * tii
     @test string(titii) == " ( 1.0 t + 𝒪(t⁴)) s + 𝒪(s¹⁰)"
     @test titii == Taylor1([zero(ti), ti], 9)
+    vtii = [tii, titii]
+    @test eltype(evaluate(vtii, 0.5im)) == Taylor1{ComplexF64}
+    vtii_dest = [zero(ti), zero(ti)]
+    evaluate!(vtii, 0.5, vtii_dest)
+    @test vtii_dest == evaluate(vtii, 0.5)
+    @test (@allocated evaluate!(vtii, 0.5, vtii_dest)) == 0
+    @testset "Numeric evaluation with deeper Taylor1 nesting" begin
+        # Three and four Taylor1 layers use the general allocating fallback.
+        for inner in (tii, Taylor1([tii, one(tii)], 1))
+            src = [Taylor1([inner, 2inner], 1),
+                   Taylor1([one(inner), inner], 1)]
+            original = deepcopy(src)
+            dest = [zero(inner), zero(inner)]
+            @test isnothing(evaluate!(src, 0.5, dest))
+            @test dest == [2inner, one(inner) + 0.5inner]
+            @test isnothing(evaluate!(src, 2.0, view(dest, :)))
+            @test dest == [5inner, one(inner) + 2inner]
+            @test src == original
+        end
+    end
+    δt1 = 0.5 + ti
+    aux1 = zero(vtii_dest[1])
+    evaluate!(vtii, δt1, vtii_dest)
+    @test vtii_dest == evaluate(vtii, δt1)
+    evaluate!(vtii, δt1, vtii_dest, aux1)
+    @test vtii_dest == evaluate(vtii, δt1)
+    @test (@allocated evaluate!(vtii, δt1, vtii_dest, aux1)) == 0
+    @test_throws DimensionMismatch evaluate!(vtii, δt1, Taylor1{Float64}[])
+    mixed_inner_orders = Taylor1([Taylor1(1.0, 0), ti], 1)
+    evaluate!(mixed_inner_orders, 1 + ti, vtii_dest[1], aux1)
+    @test vtii_dest[1] == evaluate(mixed_inner_orders, 1 + ti)
+    constant_inner_coeffs = Taylor1([Taylor1(1.0, 0), Taylor1(2.0, 0)], 1)
+    inner_variable = Taylor1(4)
+    @test evaluate(constant_inner_coeffs, 1 + inner_variable) ==
+        3 + 2inner_variable
+    limited_inner_order = Taylor1([Taylor1([1.0, 1.0], 1), ti], 1)
+    @test_throws DimensionMismatch evaluate!(limited_inner_order, 1 + ti,
+        vtii_dest[1], aux1)
+    aliased_aux = 1 + ti
+    aliased_source = Taylor1([one(ti), zero(ti)], 1)
+    aliased_source.coeffs[2] = aliased_aux   # direct write: the constructor no longer keeps references
+    @test_throws ArgumentError evaluate!(aliased_source, 1 + ti,
+        zero(ti), aliased_aux)
+    mixed_dest = Taylor1(0.0, 0)
+    mixed_aux = zero(mixed_dest)
+    evaluate!(mixed_inner_orders, 1 + ti, mixed_dest, mixed_aux)
+    @test mixed_dest[0] == evaluate(mixed_inner_orders, 1 + ti)[0]
     @test titii / tii == ti
     @test order(titii/tii) == order(tii)-1
     @test titii / ti == tii
@@ -692,4 +800,214 @@ end
     # Back to default
     set_taylor1_varname(1, "t")
     @test TS._params_Taylor1_.var_name == ["t"]
+end
+
+@testset "Test mixtures involving cis and cispi" begin
+    sp = JetSpace(order = 4, variables = [:u, :v])
+    u, v = variables(sp)
+    t = Taylor1(8)
+    real_series = (
+        0.3 + t - 0.2 * t^2,                                            # Taylor1{Float64}
+        0.3 + u - 0.5 * u * v + v^3,                                    # TaylorN{Float64}
+        Taylor1([0.3 + u, 1.0 + 0.0 * u, 0.5 * v], 6),                  # Taylor1{TaylorN}
+        Taylor1([Taylor1([0.3, 1.0], 3), Taylor1([0.0, 0.5], 3)], 6))   # Taylor1{Taylor1}
+    for x in real_series
+        z = cis(x)
+        s, c = sincos(x)
+        @test typeof(z) == typeof(im * x)
+        @test real(z) == c
+        @test imag(z) == s
+        @test z ≈ exp(im * x)
+        zpi = cispi(x)
+        s, c = sincospi(x)
+        @test typeof(zpi) == typeof(im * x)
+        @test real(zpi) == c
+        @test imag(zpi) == s
+        @test zpi ≈ exp(im * pi * x)
+    end
+
+    complex_series = (
+        (0.3 + 0.1im) + t - 0.2 * t^2,                                  # Taylor1{ComplexF64}
+        (0.3 + 0.1im) + u - 0.5im * u * v)                              # TaylorN{ComplexF64}
+    for x in complex_series
+        s, c = sincos(x)
+        @test cis(x) == c + im * s
+        @test cis(x) ≈ exp(im * x)
+        s, c = sincospi(x)
+        @test cispi(x) == c + im * s
+        @test cispi(x) ≈ exp(im * pi * x)
+    end
+end
+
+# TaylorN iand Taylor1{Taylor1} represent the same expansions: the coefficient of
+# TaylorN (ξ₁^i₁ ⋯ ξₙ^iₙ) is that of the nested Taylor1 whose innermost variable is
+# the first one and outermost the last one, p[iₙ]⋯[i₁].
+# The helpers below compare all coefficients that both expansions contain,
+# up to rounding: relative tolerance `rtol`, and no absolute tolerance
+# (coefficients that vanish in one representation must vanish in the other).
+_coeff_like(p::TaylorN, idx::NTuple) = getcoeff(p, idx)
+_coeff_like(p::Taylor1, idx::NTuple) = foldl((q, n) -> q[n], reverse(idx); init = p)
+_orders_nested(p::Taylor1) = p[0] isa Taylor1 ? (_orders_nested(p[0])..., TS.order(p)) :
+    (TS.order(p),)
+function _same_coeffs(pN::TaylorN, pT::Taylor1; rtol = 32 * eps())
+    ords = _orders_nested(pT)
+    return all(isapprox(_coeff_like(pN, idx), _coeff_like(pT, idx); rtol)
+        for idx in Iterators.product((0:n for n in ords)...) if sum(idx) ≤ TS.order(pN))
+end
+# Taylor1{TaylorN}: the first variables are those of the TaylorN coefficients, and the last one
+# is that of the Taylor1; p[iₙ] is the TaylorN that holds the coefficients of ξₙ^iₙ
+_coeff_like(p::Taylor1{<:TaylorN}, idx::NTuple) = getcoeff(p[idx[end]], idx[1:end-1])
+function _same_coeffs(pN::TaylorN, pT::Taylor1{<:TaylorN}; rtol = 32 * eps())
+    nv, M, K = get_numvars(pT[0]), TS.order(pT[0]), TS.order(pT)
+    return all(isapprox(_coeff_like(pN, idx), _coeff_like(pT, idx); rtol)
+        for idx in Iterators.product(ntuple(_ -> 0:M, nv)..., 0:K)
+        if sum(idx[1:nv]) ≤ M && sum(idx) ≤ TS.order(pN))
+end
+
+@testset "Compare TaylorN and nested Taylor1s" begin
+    # functions, and three expansion points within each domain
+    _cmp_funs() = ((exp, (0.0, 0.3, -0.4)), (expm1, (0.0, 0.3, -0.4)), (log, (1.0, 1.5, 0.7)),
+        (log1p, (0.0, 0.3, -0.4)), (sqrt, (1.0, 1.5, 0.7)), (sin, (0.0, 0.3, -0.4)),
+        (cos, (0.0, 0.3, -0.4)), (tan, (0.0, 0.3, -0.4)), (sinpi, (0.0, 0.3, -0.4)),
+        (cospi, (0.0, 0.3, -0.4)), (asin, (0.0, 0.3, -0.4)), (acos, (0.0, 0.3, -0.4)),
+        (atan, (0.0, 0.3, -0.4)), (sinh, (0.0, 0.3, -0.4)), (cosh, (0.0, 0.3, -0.4)),
+        (tanh, (0.0, 0.3, -0.4)), (asinh, (0.0, 0.3, -0.4)), (acosh, (2.0, 1.5, 3.0)),
+        (atanh, (0.0, 0.3, -0.4)))
+
+    @testset "TaylorN and Taylor1{Taylor1} (2 variables)" begin
+        sp = JetSpace(order = 10, variables = [:τ, :σ])
+        x, y = variables(sp)
+        set_taylor1_varname(2, ["t", "s"])
+        t = Taylor1(5)                          # inner variable (τ)
+        s = Taylor1([zero(t), one(t)], 5)       # outer variable (σ)
+        for (f, x0s) in _cmp_funs()
+            @testset "$f" begin
+                for x0 in x0s
+                    @test _same_coeffs(f(x0 + x + y), f(x0 + t + s))
+                    @test _same_coeffs(f(x0 + 0.5x - 0.3y), f(x0 + 0.5t - 0.3s))
+                end
+            end
+        end
+    end
+
+    @testset "TaylorN and Taylor1{Taylor1{Taylor1}} (3 variables)" begin
+        sp = JetSpace(order = 9, variables = [:τ, :σ, :ρ])
+        x, y, z = variables(sp)
+        set_taylor1_varname(3, ["t", "s", "r"])
+        t = Taylor1(3)                          # innermost variable (τ)
+        s = Taylor1([zero(t), one(t)], 3)       # middle variable (σ)
+        r = Taylor1([zero(s), one(s)], 3)       # outermost variable (ρ)
+        for (f, x0s) in _cmp_funs()
+            @testset "$f" begin
+                for x0 in x0s
+                    @test _same_coeffs(f(x0 + x + y + z), f(x0 + t + s + r))
+                    @test _same_coeffs(f(x0 + 0.5x - 0.3y + 0.2z), f(x0 + 0.5t - 0.3s + 0.2r))
+                end
+            end
+        end
+    end
+
+    @testset "TaylorN and Taylor1{TaylorN} (2 combined vars each)" begin
+        sp = JetSpace(order = 10, variables = [:τ, :σ])
+        x, y = variables(sp)
+        sp1 = JetSpace(order = 5, variables = [:τ])
+        τ = variables(sp1)[1]                   # inner level: TaylorN in one variable (τ)
+        s = Taylor1([zero(τ), one(τ)], 5)       # outer level: Taylor1 variable (σ)
+        # mixed arithmetic: a TaylorN behaves as the constant Taylor1{TaylorN} it represents
+        b = 1.0 + 0.5τ
+        bT = Taylor1(b, 5)
+        for op in (+, -, *, /)
+            @test op(b, 2 + s) == op(bT, 2 + s)
+            @test op(2 + s, b) == op(2 + s, bT)
+        end
+        for (f, x0s) in _cmp_funs()
+            @testset "$f" begin
+                for x0 in x0s
+                    @test _same_coeffs(f(x0 + x + y), f(x0 + τ + s))
+                    @test _same_coeffs(f(x0 + 0.5x - 0.3y), f(x0 + 0.5τ - 0.3s))
+                end
+            end
+        end
+    end
+
+    @testset "TaylorN Taylor1{TaylorN} (3 combined vars each)" begin
+        sp3 = JetSpace(order = 8, variables = [:τ, :σ, :ρ])
+        x, y, z = variables(sp3)
+        sp2 = JetSpace(order = 4, variables = [:τ, :σ])
+        u, v = variables(sp2)                   # inner level: TaylorN in two variables (τ, σ)
+        r = Taylor1([zero(u), one(u)], 4)       # outer level: Taylor1 variable (ρ)
+        for (f, x0s) in _cmp_funs()
+            @testset "$f" begin
+                for x0 in x0s
+                    @test _same_coeffs(f(x0 + x + y + z), f(x0 + u + v + r))
+                    # (subtracting the outer variable: TaylorN - Taylor1{TaylorN})
+                    @test _same_coeffs(f(x0 + 0.5x + 0.2y - 0.3z), f(x0 + 0.5u + 0.2v - 0.3r))
+                end
+            end
+        end
+    end
+end
+
+# Integrity checks of the expansions of the elementary functions using: (i) compare the
+# evaluation at a small increment of the expansion around x0, f(x0 + h), and
+# computed by Base; and (ii) the chain rule: the derivative of f(x) equals f′(x) x′
+@testset "Evaluation and chain rule tests for the elementary functions" begin
+    # function, its derivative, and three expansion points within its domain
+    funs = ((exp, exp, (0.0, 0.3, -0.4)), (expm1, exp, (0.0, 0.3, -0.4)),
+        (log, x -> 1 / x, (1.0, 1.5, 0.7)), (log1p, x -> 1 / (1 + x), (0.0, 0.3, -0.4)),
+        (sqrt, x -> 1 / (2 * sqrt(x)), (1.0, 1.5, 0.7)), (sin, cos, (0.0, 0.3, -0.4)),
+        (cos, x -> -sin(x), (0.0, 0.3, -0.4)), (tan, x -> 1 + tan(x)^2, (0.0, 0.3, -0.4)),
+        (sinpi, x -> pi * cospi(x), (0.0, 0.3, -0.4)),
+        (cospi, x -> -pi * sinpi(x), (0.0, 0.3, -0.4)),
+        (asin, x -> 1 / sqrt(1 - x^2), (0.0, 0.3, -0.4)),
+        (acos, x -> -1 / sqrt(1 - x^2), (0.0, 0.3, -0.4)),
+        (atan, x -> 1 / (1 + x^2), (0.0, 0.3, -0.4)), (sinh, cosh, (0.0, 0.3, -0.4)),
+        (cosh, sinh, (0.0, 0.3, -0.4)), (tanh, x -> 1 - tanh(x)^2, (0.0, 0.3, -0.4)),
+        (asinh, x -> 1 / sqrt(x^2 + 1), (0.0, 0.3, -0.4)),
+        (acosh, x -> 1 / sqrt(x^2 - 1), (2.0, 1.5, 3.0)),
+        (atanh, x -> 1 / (1 - x^2), (0.0, 0.3, -0.4)))
+
+    @testset "Evaluation at a small increment" begin
+        sp = JetSpace(order = 12, variables = [:τ, :σ])
+        x, y = variables(sp)
+        t = Taylor1(12)
+        s = Taylor1([zero(t), one(t)], 12)          # Taylor1{Taylor1}: σ outer, τ inner
+        sp1 = JetSpace(order = 12, variables = [:τ])
+        τ = variables(sp1)[1]
+        sτ = Taylor1([zero(τ), one(τ)], 12)         # Taylor1{TaylorN}: σ outer, τ inner
+        h1, h2 = 0.011, -0.007
+        for (f, _, x0s) in funs, x0 in x0s
+            exact = f(x0 + h1 + h2)
+            @test isapprox(evaluate(f(x0 + t), h1 + h2), exact; rtol = 32 * eps())
+            @test isapprox(evaluate(f(x0 + x + y), [h1, h2]), exact; rtol = 32 * eps())
+            @test isapprox(evaluate(evaluate(f(x0 + t + s), h2), h1), exact; rtol = 32 * eps())
+            @test isapprox(evaluate(evaluate(f(x0 + τ + sτ), h2), [h1]), exact; rtol = 32 * eps())
+        end
+    end
+
+    @testset "Chain rule" begin
+        # coefficients to compare: all for Taylor1; those of degree < order for TaylorN
+        # (`differentiate` keeps the order of a TaylorN, and f′(x) x′ is incomplete at that degree)
+        coeffs_cmp(p::Taylor1) = collect(p.coeffs)
+        coeffs_cmp(p::TaylorN) =
+            reduce(vcat, (collect(p.coeffs[d+1].coeffs) for d in 0:TS.order(p)-1))
+        # the same series up to rounding, relative to its largest coefficient (a small
+        # coefficient may carry the rounding error of large terms that cancel)
+        function same_series(a, b; rtol = 32 * eps())
+            ca, cb = coeffs_cmp(a), coeffs_cmp(b)
+            scale = max(maximum(abs, ca), maximum(abs, cb))
+            return length(ca) == length(cb) &&
+                all(abs(p - q) ≤ rtol * scale for (p, q) in zip(ca, cb))
+        end
+        sp = JetSpace(order = 10, variables = [:u, :v])
+        u, v = variables(sp)
+        t = Taylor1(15)
+        for (f, df, x0s) in funs, x0 in x0s
+            xt = x0 + t + 0.5 * t^2
+            @test same_series(differentiate(f(xt)), df(xt) * differentiate(xt))
+            xN = x0 + u - 0.3v + 0.5u * v
+            @test same_series(differentiate(f(xN), 1), df(xN) * differentiate(xN, 1))
+            @test same_series(differentiate(f(xN), 2), df(xN) * differentiate(xN, 2))
+        end
+    end
 end

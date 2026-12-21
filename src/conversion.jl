@@ -8,7 +8,7 @@
 
 ## Conversion
 convert(::Type{Taylor1{T}}, a::Taylor1) where {T<:Number} =
-    Taylor1(convert(Array{T,1}, a.coeffs))
+    _taylor1_owned(convert(Array{T,1}, a.coeffs))
 
 convert(::Type{Taylor1{T}}, a::Taylor1{T}) where {T<:Number} = a # same object!
 
@@ -47,15 +47,16 @@ convert(::Type{HomogeneousPolynomial{T}}, b::Array{S,1}) where {T<:Number,S<:Num
     HomogeneousPolynomial(convert(Array{T,1}, b), orderH(b))
 
 convert(::Type{HomogeneousPolynomial{T}}, b::S) where {T<:Number,S<:Number}=
-    HomogeneousPolynomial([convert(T,b)], 0)
+    HomogeneousPolynomial(_scalar_space[], convert(T,b), 0)
 
 convert(::Type{HomogeneousPolynomial{T}}, b::Array{T,1}) where {T<:Number} =
     HomogeneousPolynomial(b, orderH(b))
 
 convert(::Type{HomogeneousPolynomial{T}}, b::T) where {T<:Number} =
-    HomogeneousPolynomial([b], 0)
+    HomogeneousPolynomial(_scalar_space[], b, 0)
 
-convert(::Type{HomogeneousPolynomial}, a::Number) = HomogeneousPolynomial([a],0)
+convert(::Type{HomogeneousPolynomial}, a::Number) =
+    HomogeneousPolynomial(_scalar_space[], a, 0)
 
 
 convert(::Type{TaylorN{T}}, a::TaylorN) where {T<:Number} =
@@ -70,7 +71,7 @@ convert(::Type{TaylorN{T}}, b::Array{HomogeneousPolynomial{S},1}) where {T<:Numb
     TaylorN( convert(Array{HomogeneousPolynomial{T},1}, b), maxorderH(b))
 
 convert(::Type{TaylorN{T}}, b::S)  where {T<:Number,S<:Number} =
-     TaylorN( [HomogeneousPolynomial([convert(T, b)], 0)], 0) # order()
+     _constant_taylorN(_scalar_space[], convert(T, b))
 
 convert(::Type{TaylorN{T}}, b::HomogeneousPolynomial{T}) where {T<:Number} =
     TaylorN( [b], order(b))
@@ -79,15 +80,18 @@ convert(::Type{TaylorN{T}}, b::Array{HomogeneousPolynomial{T},1}) where {T<:Numb
     TaylorN( b, maxorderH(b))
 
 convert(::Type{TaylorN{T}}, b::T) where {T<:Number} =
-    TaylorN( [HomogeneousPolynomial([b], 0)], 0) # order()
+    _constant_taylorN(_scalar_space[], b)
 
-convert(::Type{TaylorN}, b::Number) = TaylorN( [HomogeneousPolynomial([b], 0)], 0) # order()
+convert(::Type{TaylorN}, b::Number) = _constant_taylorN(_scalar_space[], b)
 
 
 function convert(::Type{TaylorN{Taylor1{T}}}, s::Taylor1{TaylorN{T}}) where {T<:NumberNotSeries}
     orderN = maximum(order.(s[:]))
-    sp = s[0].space
-    r = zeros(HomogeneousPolynomial(sp, Taylor1(zero(T), order(s)), 0), orderN)
+    sp = space(s[0])
+    for k in eachindex(s)
+        _check_same_space(sp, space(s[k]))
+    end
+    r = _zeros(HomogeneousPolynomial(sp, Taylor1(zero(T), order(s)), 0), orderN)
 
     v = zeros(T, order(s)+1)
     @inbounds for ordT in eachindex(s)
@@ -124,7 +128,7 @@ function convert(::Type{Taylor1{TaylorN{T}}}, s::TaylorN{Taylor1{T}}) where {T<:
             end
         end
     end
-    return Taylor1(vT)
+    return _taylor1_owned(vT)
 end
 
 
@@ -221,6 +225,37 @@ let
         expr_elem = :(bnew[0])
     end
 end
+
+# Promote S<:NumberNotSeries to TaylorN using the JetSpace and order of TaylorN
+function Base._promote(a::TaylorN{T}, b::S) where {T<:NumberNotSeries, S<:NumberNotSeries}
+    R = promote_type(T, S)
+    return convert(TaylorN{R}, a), TaylorN(space(a), convert(R, b), order(a))
+end
+Base._promote(b::S, a::TaylorN{T}) where
+    {S<:NumberNotSeries, T<:NumberNotSeries} = reverse(Base._promote(a, b))
+#
+function Base._promote(a::Taylor1{TaylorN{T}}, b::S) where {T<:NumberNotSeries, S<:NumberNotSeries}
+    R = promote_type(T, S)
+    anew = convert(Taylor1{TaylorN{R}}, a)
+    bnew = zero(anew)
+    bnew[0] = TaylorN(space(anew[0]), convert(R, b), order(anew[0]))
+    return anew, bnew
+end
+Base._promote(b::S, a::Taylor1{TaylorN{T}}) where
+    {S<:NumberNotSeries, T<:NumberNotSeries} = reverse(Base._promote(a, b))
+
+# Promote Taylor1{S} to Taylor1{TaylorN{T}} using the JetSpace and order of TaylorN
+function Base._promote(a::Taylor1{S}, b::Taylor1{TaylorN{T}}) where
+        {S<:NumberNotSeries, T<:NumberNotSeries}
+    R = promote_type(S, T)
+    sp = _jetspace(b)
+    ordN = order(b[0])
+    vnew = [TaylorN(sp, convert(R, c), ordN) for c in a.coeffs]
+    anew = Taylor1{eltype(vnew)}(vnew, order(a))
+    return anew, convert(Taylor1{TaylorN{R}}, b)
+end
+Base._promote(b::Taylor1{TaylorN{T}}, a::Taylor1{S}) where
+    {S<:NumberNotSeries, T<:NumberNotSeries} = reverse(Base._promote(a, b))
 
 
 # float

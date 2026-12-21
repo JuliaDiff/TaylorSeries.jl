@@ -12,8 +12,17 @@ for T in (:Taylor1, :HomogeneousPolynomial, :TaylorN)
 end
 
 
+# `zero.(a.coeffs)` holds fresh objects: no need to copy them again
+zero(a::Taylor1) = _taylor1_owned(zero.(a.coeffs))
+function zero(a::TaylorN{T}) where {T<:Number}
+    a_hps = a.coeffs
+    v = FixedSizeVectorDefault{HomogeneousPolynomial{T}}(undef, length(a_hps))
+    @inbounds for i in eachindex(v)
+        v[i] = zero(a_hps[i])
+    end
+    return TaylorN{T}(v, a.space)
+end
 for T in (:Taylor1, :TaylorN)
-    @eval zero(a::$T) = $T(zero.(a.coeffs))
     @eval function one(a::$T)
         b = zero(a)
         b[0] = one(b[0])
@@ -25,32 +34,38 @@ zero(v::Vector{T}) where {T<:AbstractSeries} = zero.(v)
 zero(a::HomogeneousPolynomial{T}) where {T<:Number} =
     HomogeneousPolynomial(a.space, zero(a.coeffs[1]), order(a))
 
-function zeros(a::HomogeneousPolynomial{T}, order::Int) where {T<:Number}
+# Internal
+function _zeros(a::HomogeneousPolynomial{T}, order::Int) where {T<:Number}
     v = FixedSizeVectorDefault{HomogeneousPolynomial{T}}(undef, order+1)
     z = zero(a[1])
     v .= HomogeneousPolynomial.(Ref(a.space), z, 0:order)
     return v
 end
 
-zeros(::Type{HomogeneousPolynomial{T}}, order::Int) where {T<:Number} =
-    zeros( HomogeneousPolynomial(zero(T), 0), order)
-
 
 one(a::HomogeneousPolynomial{T}) where {T<:Number} =
     HomogeneousPolynomial(a.space, one.(a.coeffs), order(a))
+# Number coefficients: the constant term is set in place (same value as `one(b[0])`)
+function one(a::TaylorN{T}) where {T<:NumberNotSeries}
+    b = zero(a)
+    one!(b, 0)
+    return b
+end
+function one(a::Taylor1{TaylorN{T}}) where {T<:NumberNotSeries}
+    b = zero(a)
+    @inbounds one!(b[0], 0)
+    return b
+end
 
-function ones(a::HomogeneousPolynomial{T}, order::Int) where {T<:Number}
-    order == 0 && return [HomogeneousPolynomial(a.space, [one(a[1])], 0)]
+# Internal
+function _ones(a::HomogeneousPolynomial{T}, order::Int) where {T<:Number}
     v = FixedSizeVectorDefault{HomogeneousPolynomial{T}}(undef, order+1)
     for ord in eachindex(v)
-        v[ord] = HomogeneousPolynomial(a.space, ones(T, a.space.size_table[ord]), ord-1)
+        v[ord] = HomogeneousPolynomial(a.space,
+            [one(a[1]) for _ in 1:a.space.size_table[ord]], ord-1)
     end
     return v
 end
-
-ones(::Type{HomogeneousPolynomial{T}}, order::Int) where {T<:Number} =
-    ones( HomogeneousPolynomial(one(T), 0), order)
-
 
 
 # Recursive functions (homogeneous coefficients)
@@ -131,6 +146,7 @@ end
 
 function one!(a::Taylor1{T}, k::Int) where {T<:Number}
     zero!(a[k])
+    k != 0 && return nothing   # only the constant coefficient is one
     for j in eachindex(a[k])
         one!(a[k], j)
     end
@@ -174,7 +190,7 @@ end
 function one!(c::Taylor1{T}, a::Taylor1{T}, k::Int) where {T<:Number}
     zero!(c, k)
     k != 0 && return nothing
-    for i in eachindex(a[0])
+    for i in eachindex(c[0])   # the indices written are those of c[0]
         one!(c[0], a[0], i)
     end
     return nothing

@@ -97,13 +97,14 @@ strictly necessary.
 - `input_positions`: output coefficient position for each input coefficient pair.
 - `output_offsets`: start positions of each output coefficient's group in `output_pairs`.
 - `output_pairs`: input-pair identifiers grouped by output coefficient.
-- `num_right`: number of coefficients in the right input polynomial.
+- `right_bits`: number of bits reserved in `output_pairs` for the number of coefficients
+    in the right input polynomial.
 """
 mutable struct HomogeneousProductTable
     input_positions :: Vector{Int}
     output_offsets  :: Vector{Int}
     output_pairs    :: Vector{UInt32}
-    num_right       :: Int
+    right_bits      :: Int
 end
 
 """
@@ -112,6 +113,10 @@ end
 Explicit multivariate Taylor algebra. A space owns the truncation order,
 variable metadata, and the lookup tables used by `HomogeneousPolynomial`
 and `TaylorN` arithmetic.
+
+Two spaces compare equal (`==`) if they have the same order, number of
+variables, names and symbols in the same order. Their lookup tables and
+locks are not compared. Use `===` to check whether they are the same object.
 
 # Fields
 
@@ -150,6 +155,23 @@ end
 # container for compatibility while allowing `variables!` to replace the active
 # default algebra without mutating spaces held by existing TaylorN objects.
 const default_space = Ref{JetSpace}()
+
+# Internal order-0, zero-variable space. It tags *scalars* that were produced by
+# implicit conversion (`convert(TaylorN{T}, ::Number)`, array literals, etc), i.e.
+# values whose space is not known yet.
+# Like `default_space`, it lives in a `Ref` and is initialized
+# at load time, in `hash_tables.jl`, once the `JetSpace` constructors exist.
+const _scalar_space = Ref{JetSpace}()
+
+function _init_scalar_space!()
+    # One monomial (the constant), with the empty exponent vector and hash label 0;
+    # precomputed-table constructor (the public one requires order ≥ 1, num_vars ≥ 1)
+    _scalar_space[] = JetSpace(0, 0, String[], Symbol[],
+        [[Int[]]], [[0]], [1], [Dict{Int,Int}(0 => 1)])
+    return _scalar_space[]
+end
+
+@inline _is_scalar_space(sp::JetSpace) = sp === _scalar_space[]
 
 Base.deepcopy_internal(space::JetSpace, stackdict::IdDict) = space
 Base.broadcastable(space::JetSpace) = Ref(space)
@@ -197,36 +219,11 @@ get_numvars(space::JetSpace) = space.num_vars
 get_variable_names(space::JetSpace) = space.variable_names
 get_variable_symbols(space::JetSpace) = space.variable_symbols
 
-function Base.:(==)(a::JetSpace, b::JetSpace)
-    a === b && return true
-    return order(a) == order(b) &&
-        get_numvars(a) == get_numvars(b) &&
-        get_variable_names(a) == get_variable_names(b) &&
-        get_variable_symbols(a) == get_variable_symbols(b)
-end
+_space_definition(s::JetSpace) =
+    (order(s), get_numvars(s), get_variable_names(s), get_variable_symbols(s))
 
-function Base.hash(space::JetSpace, h::UInt)
-    return hash((JetSpace, order(space), get_numvars(space),
-        Tuple(get_variable_names(space)), Tuple(get_variable_symbols(space))), h)
-end
-
-function _space_spec_matches(space::JetSpace, order::Int,
-        variable_names::Vector{String})
-    TS.order(space) == order || return false
-    get_numvars(space) == length(variable_names) || return false
-    @inbounds for i in eachindex(variable_names)
-        space.variable_names[i] == variable_names[i] || return false
-        space.variable_symbols[i] == Symbol(variable_names[i]) || return false
-    end
-    return true
-end
-
-function _default_space_for(order::Int, variable_names::Vector{String};
-        nowarn::Bool=false)
-    space = default_space[]
-    _space_spec_matches(space, order, variable_names) && return space
-    return set_default_space!(JetSpace(order, variable_names), nowarn=nowarn)
-end
+==(a::JetSpace, b::JetSpace) = a === b || _space_definition(a) == _space_definition(b)
+Base.hash(s::JetSpace, h::UInt) = hash(_space_definition(s), hash(JetSpace, h))
 
 function lookupvar(s::Symbol)
     ind = findfirst(x -> x==s, get_variable_symbols())
@@ -300,10 +297,13 @@ function variables!(::Type{R}, names::Vector{T}; order=TS.order(),
         nowarn::Bool=false) where
         {R, T<:AbstractString}
 
-    space = _default_space_for(order, _variable_names_from(names),
-        nowarn=nowarn)
-
-    # return a list of the new variables
+    variable_names = _variable_names_from(names)
+    space = default_space[]
+    # Compare before constructing a JetSpace to reuse the existing lookup tables.
+    requested = (order, length(variable_names), variable_names, Symbol.(variable_names))
+    if _space_definition(space) != requested
+        space = set_default_space!(JetSpace(order, variable_names); nowarn=nowarn)
+    end
     return variables(R, space)
 end
 variables!(::Type{R}, symbs::Vector{T}; order=TS.order(),

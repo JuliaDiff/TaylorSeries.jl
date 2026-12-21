@@ -33,12 +33,12 @@ import Base: ==, +, -, *, /, ^
 import Base: iterate, size, eachindex, firstindex, lastindex,
     eltype, length, getindex, setindex!, axes, copyto!
 
-import Base: zero, one, zeros, ones, isinf, isnan, iszero, isless,
+import Base: zero, one, isinf, isnan, iszero, isless,
     convert, promote_rule, promote, show, sum!,
     real, imag, conj, adjoint,
-    rem, mod, mod2pi, abs, abs2,
+    round, ceil, floor, rem, mod, mod2pi, abs, abs2,
     sqrt, exp, expm1, log, log1p,
-    sin, cos, sincos, sinpi, cospi, sincospi, tan,
+    sin, cos, sincos, sinpi, cospi, sincospi, cis, cispi, tan,
     asin, acos, atan, sinh, cosh, tanh, atanh, asinh, acosh,
     power_by_squaring,
     rtoldefault, isfinite, isapprox, rad2deg, deg2rad
@@ -52,7 +52,7 @@ export getcoeff, derivative, integrate, differentiate,
     evaluate, evaluate!, inverse, inverse_map, set_taylor1_varname,
     show_params_TaylorN, show_monomials, displayBigO, use_show_default,
     order, get_numvars,
-    variables!, variables,
+    variables!, variables, space,
     get_variable_names, get_variable_symbols,
     # jacobian, hessian, jacobian!, hessian!,
     ∇, taylor_expand, update!,
@@ -68,12 +68,10 @@ include("conversion.jl")
 include("auxiliary.jl")
 include("zero_one.jl")
 include("total_order.jl")
-include("arithmetic.jl")
-include("power.jl")
+include("arithmetic/arithmetic.jl")
 include("identity.jl")
-include("functions.jl")
-include("other_functions.jl")
-include("evaluate.jl")
+include("functions/functions.jl")
+include("evaluate/evaluate.jl")
 include("calculus.jl")
 include("dictmutfunct.jl")
 include("broadcasting.jl")
