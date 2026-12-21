@@ -180,27 +180,22 @@ function differentiate(a::HomogeneousPolynomial, r::Int)
     sp = a.space
     @assert 1 ≤ r ≤ get_numvars(sp)
     T = TS.numtype(a)
-    order(a) == 0 && return HomogeneousPolynomial(sp, zero(a[1]), 0)
-    @inbounds num_coeffs = sp.size_table[order(a)]
-    coeffs = zeros(T, num_coeffs)
-    @inbounds posTb = sp.pos_table[order(a)]
-    @inbounds num_coeffs = sp.size_table[order(a)+1]
-    ct = zeros(Int, get_numvars(sp), num_coeffs)
-    for i = 1:num_coeffs
-        ct[:, i] .= sp.coeff_table[order(a)+1][i][:]
-    end
-    @inbounds for i = 1:num_coeffs
-        iind = view(ct, :, i)
-        n = iind[r]
+    d = order(a)
+    d == 0 && return HomogeneousPolynomial(sp, zero(a[1]), 0)
+    coeffs = zeros(T, sp.size_table[d])
+    powers = sp.coeff_table[d+1]
+    indices = sp.index_table[d+1]
+    positions = sp.pos_table[d]
+    # Lowering the r-th exponent by one subtracts the index of that variable.
+    offset = sp.index_table[2][r]
+    @inbounds for i in eachindex(indices)
+        n = powers[i][r]
         n == 0 && continue
-        iind[r] -= 1
-        kdic = in_base(order(sp), iind)
-        pos = posTb[kdic]
+        pos = positions[indices[i] - offset]
         coeffs[pos] = n * a[i]
-        iind[r] += 1
     end
 
-    return HomogeneousPolynomial{T}(sp, coeffs, order(a)-1)
+    return HomogeneousPolynomial{T}(sp, coeffs, d-1)
 end
 differentiate(a::HomogeneousPolynomial, s::Symbol) =
     differentiate(a, lookupvar(a.space, s))
