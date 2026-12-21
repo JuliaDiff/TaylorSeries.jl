@@ -23,6 +23,11 @@ using Test
     @test sp.coeff_table[2][1] == vcat([1], zeros(Int, 65))
     @test sp.index_table[2][1] == 3^65
     @test sp.pos_table[2][3^64] == 2
+
+    # A linear term differentiates to a constant without copying all exponents.
+    h = HomogeneousPolynomial(sp, Float64, 1)
+    @test differentiate(h, 1) == HomogeneousPolynomial(sp, 1.0, 0)
+    @test (@allocated differentiate(h, 1)) < sizeof(Int) * get_numvars(sp) * length(h.coeffs)
     #
     variables!("x", numvars=66, order=2, nowarn=true)
     sp = TS.default_space[]
@@ -134,6 +139,10 @@ end
     @test !occursin("x", shown_monomials_sa)
 
     @test x^2 + sin(y) == x^2 + sin(y)
+    p = (2x^3*y + 3x*y*z^2 - z^4)[4]
+    @test differentiate(p, 1) == (6x^2*y + 3y*z^2)[3]
+    @test differentiate(p, :y) == (2x^3 + 3x*z^2)[3]
+    @test differentiate(p, 3) == (6x*y*z - 4z^3)[3]
     @test exp(a*b).space === sa
     @test_throws ArgumentError x + a
     @test_throws ArgumentError x * a
