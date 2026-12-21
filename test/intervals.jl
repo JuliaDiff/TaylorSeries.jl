@@ -69,6 +69,10 @@ setdisplay(:full)
     @test !TS._defaultsorting(Float64, Interval{Float64})
     @test !TS._defaultsorting(Interval{Float64}, Float64)
 
+    @test isequal_interval(evaluate(x*y^2, [0.5, -0.25]), evaluate(x*y^2, (0.5, -0.25)))
+    u, v = variables(Float64, x.space)
+    @test isequal_interval(evaluate(u^2*v^2, [b, b]), c)
+
     @test isequal_interval(evaluate(p3(x,y), [a, -b]), p3(a, -b))
     @test isequal_interval(evaluate(p4(x,y), [a, -b]), p4(a, -b))
     @test isequal_interval((p5(x,y))([a, b]), p5(a, b))

@@ -138,14 +138,14 @@ end
 # as an additional input argument. This buffer would be filled and sorted on each call,
 # then summed.
 """
-    _evaluate(a::TaylorN, vals::NTuple, ::Val{true})
+    _evaluate(a::TaylorN, vals, ::Val{true})
     _evaluate(a::TaylorN, vals::NTuple, ::Val{false})
 
 Evaluate `a` at `vals` and return the sum of its contributions.
 `Val(true)` sorts the contributions from smallest to largest magnitude before
 adding them, to reduce rounding error. `Val(false)` skips this sorting step.
 
-The third argument is needed because `_evaluate(a::TaylorN, vals::NTuple)`
+The third argument is needed because `_evaluate(a::TaylorN, vals)`
 returns an array with one contribution per polynomial degree, rather than
 their sum. The sorted method needs those separate values so it can reorder
 them before adding them. Using `Val(true)` or `Val(false)` selects the method
@@ -154,7 +154,7 @@ for the requested summation without changing the two-argument method's result.
 The sorted method currently allocates an array to hold the contributions
 before sorting and adding them.
 """
-_evaluate(a::TaylorN{T}, vals::NTuple, ::Val{true}) where
+_evaluate(a::TaylorN{T}, vals::Union{NTuple,AbstractVector{<:AbstractFloat}}, ::Val{true}) where
     {T<:NumberNotSeries} = sum( sort!(_evaluate(a, vals), by=abs2) )
 
 _evaluate(a::TaylorN{T}, vals::NTuple, ::Val{false}) where {T<:Number} =
@@ -177,13 +177,15 @@ end
 
 """
     _evaluate(a::TaylorN, vals::NTuple)
+    _evaluate(a::TaylorN, vals::AbstractVector{<:AbstractFloat})
 
 Return an array containing the evaluated contribution from each polynomial
 degree of `a`, starting with its constant term. The entries have not been
 added together. For the complete result, use the three-argument form with
 `Val(true)` to sort before adding, or `Val(false)` to add without sorting.
 """
-function _evaluate(a::TaylorN{T}, vals::NTuple{N,<:Number}) where {N,T<:Number}
+function _evaluate(a::TaylorN{T},
+        vals::Union{Tuple{Vararg{Number}},AbstractVector{<:AbstractFloat}}) where {T<:Number}
     R = promote_type(T, typeof(vals[1]))
     suma = zeros(R, length(a))
     @inbounds for homPol in eachindex(a)
@@ -200,7 +202,7 @@ degree, without sorting by their values. This vector method adds each
 contribution directly, without allocating an array to hold them first.
 
 The third argument distinguishes this complete result from the two-argument
-`_evaluate(a::TaylorN, vals::NTuple)`, which returns the separate contributions.
+`_evaluate(a::TaylorN, vals)`, which returns the separate contributions.
 """
 function _evaluate(a::TaylorN{T},
         vals::AbstractVector{S}, ::Val{false}) where {T<:Number, S<:Number}
