@@ -273,18 +273,27 @@ order(x)
 x.coeffs
 ```
 
-Different `JetSpace` objects are independent, even if they have the same order
-and variable names. Arithmetic is defined for objects belonging to the same
-space; combining objects from different spaces throws an error instead of
-silently mixing their lookup tables. This makes it possible to keep several
-multivariate algebras alive at once.
+Two `JetSpace` objects with the same order and the same variables in the same
+order compare equal (`==`), but they are still independent. Use `===` to check
+whether two variables share the same space. Variables from distinct spaces
+compare unequal and cannot be combined by arithmetic operations.
 
-To update the compatibility default `JetSpace`, use [`variables!`](@ref). It
-changes the default space used by constructors and functions that do not receive
-an explicit space, and returns the resulting Taylor variables:
+```@repl userguide
+other_space = JetSpace(order=6, variables=[:x, :y]);
+xy_space == other_space
+xy_space === other_space
+x == first(variables(other_space))
+```
+
+To update the default `JetSpace`, use [`variables!`](@ref). If the requested
+order and variables match the current default, `variables!` reuses that space
+and its lookup tables. To install a particular object as the default, use
+[`TaylorSeries.set_default_space!`](@ref) instead.
 
 ```@repl userguide
 x, y = variables!("x y")
+u, v = variables!([:x, :y]);
+TaylorSeries.space(x) === TaylorSeries.space(u)
 typeof(x)
 order(x)
 x.coeffs

@@ -559,17 +559,17 @@ using Test
         t  = Taylor1([1.0, 2.0, 3.0, 4.0])                            # order 3
         ti = Taylor1([1, 2, 3, 4])                                    # Int coeffs
         tl = Taylor1([TaylorN(sploc, c, ordN) for c in t.coeffs])     # t lifted by hand
-        @test sploc != TS.default_space[]
+        @test sploc !== TS.default_space[]
 
         # promote itself
         a, b = promote(t, x)
         @test a isa Taylor1{TaylorN{Float64}} && b isa Taylor1{TaylorN{Float64}}
-        @test all(space(a[k]) == sploc for k in eachindex(a))
+        @test all(space(a[k]) === sploc for k in eachindex(a))
         @test reverse(promote(x, t)) == (a, b)
 
         # the original bug
         tN = t + zero(x)
-        @test all(space(tN[k]) == sploc for k in eachindex(tN))
+        @test all(space(tN[k]) === sploc for k in eachindex(tN))
         @test tN == tl + zero(x)
         for op in (+, -), u in (t, ti)
             @test op(u, x) == op(tl, x)

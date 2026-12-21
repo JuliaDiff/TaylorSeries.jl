@@ -54,33 +54,52 @@ using Test
     @test sp.pos_table[4][15] == 2
 
     default_space_warning = r"Updating TaylorSeries.default_space\[\]"
-    @test_logs (:warn, default_space_warning) variables!("w", order=2,
-        numvars=2)
-    @test_logs (:warn, default_space_warning) variables!(:w, order=2,
-        numvars=2)
-    @test_logs (:warn, default_space_warning) variables!(["w", "z"],
-        order=2)
-    @test_logs (:warn, default_space_warning) variables!([:w, :z], order=2)
-    @test_logs (:warn, default_space_warning) variables!(Int, "w", order=2,
-        numvars=2)
-    @test_logs (:warn, default_space_warning) variables!(Int, :w, order=2,
-        numvars=2)
-    @test_logs (:warn, default_space_warning) variables!(BigInt, ["w", "z"],
-        order=2)
-    @test_logs (:warn, default_space_warning) variables!(BigInt, [:w, :z],
-        order=2)
+    w = @test_logs (:warn, default_space_warning) variables!("w", order=2, numvars=2)
+    sp = TS.default_space[]
+    @test_logs variables!(:w, order=2, numvars=2)
+    w_int = @test_logs variables!(Int, :w, order=2, numvars=2)
+    @test TS.default_space[] === sp
+    @test w[1].space === w_int[1].space === sp
+    @test w[1] + w_int[2] == w[1] + w[2]
+
+    wz = @test_logs (:warn, default_space_warning) variables!(["w", "z"], order=2)
+    @test_logs variables!([:w, :z], order=2)
+    wz_big = @test_logs variables!(BigInt, [:w, :z])
+    @test wz[1].space === wz_big[1].space === TS.default_space[]
+    @test_logs (:warn, default_space_warning) variables!("z w", order=2)
+    @test_logs (:warn, default_space_warning) variables!("z w", order=3)
+
+    # An explicit setter must install the supplied object, even for equal spaces.
+    replacement = JetSpace(order=3, variables=[:z, :w])
+    @test replacement == TS.default_space[]
+    @test replacement !== TS.default_space[]
+    installed = @test_logs (:warn, default_space_warning) TS.set_default_space!(replacement)
+    @test installed === TS.default_space[] === replacement
+    @test first(variables()).space === replacement
+    @test_logs TS.set_default_space!(replacement)
 end
 
 @testset "Explicit JetSpaces" begin
     sx = JetSpace(order=5, variables=[:x, :y, :z])
     sa = JetSpace(order=3, variables=[:a, :b])
+    sx_equiv = JetSpace(order=5, variables=[:x, :y, :z])
 
     x, y, z = variables(sx)
     a, b = variables(sa)
+    x_equiv = first(variables(sx_equiv))
 
     @test x.space === y.space === z.space === sx
     @test a.space === b.space === sa
     @test x.space !== a.space
+    @test sx == sx_equiv
+    @test hash(sx) == hash(sx_equiv)
+    @test sx !== sx_equiv
+    @test sx != sa
+    @test sx != JetSpace(order=4, variables=[:x, :y, :z])
+    @test sx != JetSpace(order=5, variables=[:y, :x, :z])
+    @test x != x_equiv
+    @test x[1] != x_equiv[1]
+    @test_throws ArgumentError x + x_equiv
     @test order(x) == order(sx)
     x_low_order = variables(sx, order=2)[1]
     @test order(x_low_order) == 2
@@ -91,6 +110,7 @@ end
     @test length.(sx.mul_table) == [4, 3, 2, 1]
     @test length(sa.mul_table) == 2
     @test length.(sa.mul_table) == [2, 1]
+    spaces = Dict(sx => 1)
     for degree_a in 1:order(sx)-1, degree_b in 1:order(sx)-degree_a
         table = TaylorSeries._init_output_major_product_table!(sx, degree_a, degree_b)
         num_a = sx.size_table[degree_a+1]
@@ -115,6 +135,9 @@ end
         @test consistent
         @test all(seen)
     end
+    # Only sx has populated its multiplication tables.
+    @test isequal(sx, sx_equiv)
+    @test spaces[sx_equiv] == 1
     shown_sx = sprint(show, sx)
     @test occursin("JetSpace", shown_sx)
     @test occursin("Expansion order:", shown_sx)
