@@ -48,6 +48,40 @@ function ==(a::HomogeneousPolynomial, b::HomogeneousPolynomial)
     return iszero(a.coeffs) && iszero(b.coeffs)
 end
 
+_same_variables(a::JetSpace, b::JetSpace) = a === b ||
+    (get_variable_names(a) == get_variable_names(b) &&
+     get_variable_symbols(a) == get_variable_symbols(b))
+
+_same_coefficients(a::HomogeneousPolynomial, b::HomogeneousPolynomial) =
+    a.coeffs == b.coeffs
+
+"""
+    isequivalent(a::TaylorN, b::TaylorN)
+    isequivalent(a::HomogeneousPolynomial, b::HomogeneousPolynomial)
+
+Return `true` if `a` and `b` represent the same polynomial, even if their
+[`JetSpace`](@ref)s or expansion orders differ. All nonzero terms must agree,
+including those above the smaller expansion order.
+
+The variables must be the same and in the same order, except for constant
+polynomials. The coefficients must be real or complex numbers.
+"""
+function isequivalent(a::TaylorN{<:NumberNotSeries}, b::TaylorN{<:NumberNotSeries})
+    # Compare the actual degrees, not the truncation orders.
+    degree = findlast(a)
+    degree == findlast(b) || return false
+    degree > 0 && !_same_variables(space(a), space(b)) && return false
+    return all(k -> _same_coefficients(a[k], b[k]), 0:degree)
+end
+
+function isequivalent(a::HomogeneousPolynomial{<:NumberNotSeries},
+        b::HomogeneousPolynomial{<:NumberNotSeries})
+    if order(a) == order(b) && (order(a) == 0 || _same_variables(space(a), space(b)))
+        return _same_coefficients(a, b)
+    end
+    return iszero(a) && iszero(b)
+end
+
 
 ## Total ordering ##
 for T in (:Taylor1, :TaylorN)

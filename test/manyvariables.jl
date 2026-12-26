@@ -447,6 +447,44 @@ end
     end
 end
 
+@testset "Polynomial equivalence across JetSpaces" begin
+    x, y = variables!("x y", order=2, nowarn=true)
+    u, v = variables!("x y", order=5, nowarn=true)
+    p = x^2 + 2y
+    q = u^2 + 2v
+    r = q + u^4
+    @test p != q
+    @test isequivalent(p, q)
+    @test isequivalent(q, p)
+    @test !isequivalent(p, r)
+    @test !isequivalent(r, p)
+    @test !isequivalent(p, q + u)
+    @test isequivalent(p[2], q[2])
+    @test !isequivalent(p[1], q[2])
+    @test_throws ArgumentError p + q
+
+    # A shorter expansion in the same space must not hide the fourth-degree term.
+    a, b = variables(space(u), order=2)
+    @test !isequivalent(a^2 + 2b, r)
+    i, j = variables(Int, JetSpace(order=2, variables=[:x, :y]))
+    @test isequivalent(p, i^2 + 2j)
+
+    # Matching coefficient positions alone do not identify the variables.
+    s, t = variables(JetSpace(order=2, variables=[:y, :x]))
+    @test !isequivalent(x, s)
+    @test !isequivalent(x[1], s[1])
+    @test !isequivalent(x, t)
+
+    z = first(variables(JetSpace(order=3, variables=[:x, :y, :z])))
+    @test !isequivalent(x, z)
+    @test isequivalent(33 + zero(x), 33 + zero(z))
+    @test isequivalent(TaylorN(space(x), 33, 0), convert(TaylorN{Float64}, 33))
+    @test isequivalent((33 + x)[0], (33 + z)[0])
+    @test !isequivalent((33 + x)[0], (34 + z)[0])
+    @test isequivalent(zero(x), zero(z))
+    @test isequivalent(x[2], z[3])
+end
+
 @testset "Tests for HomogeneousPolynomial and TaylorN" begin
     eeuler = Base.MathConstants.e
 

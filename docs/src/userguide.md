@@ -285,6 +285,16 @@ xy_space === other_space
 x == first(variables(other_space))
 ```
 
+Use [`isequivalent`](@ref) to compare the polynomials themselves. Different
+expansion orders are allowed, but a nonzero term above the lower order still
+counts. The variables must match in name and order, except for constants.
+
+```@repl userguide
+u, v = variables(JetSpace(order=2, variables=[:x, :y]));
+isequivalent(x^2 + 2y, u^2 + 2v)
+isequivalent(x^2 + 2y + x^4, u^2 + 2v)
+```
+
 To update the default `JetSpace`, use [`variables!`](@ref). If the requested
 order and variables match the current default, `variables!` reuses that space
 and its lookup tables. To install a particular object as the default, use
