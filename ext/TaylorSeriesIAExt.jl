@@ -64,10 +64,13 @@ for I in (:Interval, :ComplexI)
             return all(isequal_interval.(a.coeffs, b.coeffs))
         end
 
+        TS._same_coefficients(a::HomogeneousPolynomial{$I{T}},
+            b::HomogeneousPolynomial{$I{S}}) where {T<:NumTypes, S<:NumTypes} =
+                all(isequal_interval.(a.coeffs, b.coeffs))
+
         function ==(a::HomogeneousPolynomial{$I{T}},
                 b::HomogeneousPolynomial{$I{S}}) where {T<:NumTypes, S<:NumTypes}
-            order(a) == order(b) &&
-                return all(isequal_interval.(a.coeffs, b.coeffs))
+            order(a) == order(b) && return TS._same_coefficients(a, b)
             return all(TS._isthinzero, a.coeffs) && all(TS._isthinzero, b.coeffs)
         end
 

@@ -54,6 +54,7 @@ inverse
 inverse_map
 abs
 norm
+isequivalent
 isapprox
 isless
 isfinite

@@ -31,6 +31,10 @@ setdisplay(:full)
     @test normalize_taylor(ti) == ti
     @test normalize_taylor(x) == x
 
+    u, v = variables(Interval{Float64}, JetSpace(order=2, variables=[:x, :y]))
+    @test isequivalent(a*x, a*u)
+    @test !isequivalent(a*x + b*y^3, a*u)
+
     @test ti == Taylor1(typeof(c), 3)
     @test p3(ti,-a) == (ti-a)^3 == (ti-a)^3.0
     @test p4(ti,-a) == (ti-a)^4 == (ti-a)^4.0

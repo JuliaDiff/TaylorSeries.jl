@@ -114,6 +114,10 @@ Explicit multivariate Taylor algebra. A space owns the truncation order,
 variable metadata, and the lookup tables used by `HomogeneousPolynomial`
 and `TaylorN` arithmetic.
 
+Two spaces compare equal (`==`) if they have the same order, number of
+variables, names and symbols in the same order. Their lookup tables and
+locks are not compared. Use `===` to check whether they are the same object.
+
 # Fields
 
 - `order`: maximum total degree.
@@ -214,6 +218,13 @@ order(space::JetSpace) = space.order
 get_numvars(space::JetSpace) = space.num_vars
 get_variable_names(space::JetSpace) = space.variable_names
 get_variable_symbols(space::JetSpace) = space.variable_symbols
+
+_space_definition(s::JetSpace) =
+    (order(s), get_numvars(s), get_variable_names(s), get_variable_symbols(s))
+
+==(a::JetSpace, b::JetSpace) = a === b || _space_definition(a) == _space_definition(b)
+Base.hash(s::JetSpace, h::UInt) = hash(_space_definition(s), hash(JetSpace, h))
+
 function lookupvar(s::Symbol)
     ind = findfirst(x -> x==s, get_variable_symbols())
     isa(ind, Nothing) && return 0
@@ -255,8 +266,10 @@ independent variable. `names` defines the output for each variable
 (separated by a space). The default type `T` is `Float64`,
 and the default for `order` is the current default-space order.
 
-This function updates the compatibility default `JetSpace`. Set `nowarn=true`
-to suppress the warning emitted when the default space changes.
+This function updates the compatibility default `JetSpace`. If the requested
+space has the same order and variables as the current default, the existing
+default space is reused. Set `nowarn=true` to suppress the warning emitted when
+the default space changes.
 
 If `numvars` is not specified, it is inferred from `names`. If only
 one variable name is defined and `numvars>1`, it uses this name with
@@ -284,10 +297,13 @@ function variables!(::Type{R}, names::Vector{T}; order=TS.order(),
         nowarn::Bool=false) where
         {R, T<:AbstractString}
 
-    space = set_default_space!(JetSpace(order, _variable_names_from(names));
-        nowarn=nowarn)
-
-    # return a list of the new variables
+    variable_names = _variable_names_from(names)
+    space = default_space[]
+    # Compare before constructing a JetSpace to reuse the existing lookup tables.
+    requested = (order, length(variable_names), variable_names, Symbol.(variable_names))
+    if _space_definition(space) != requested
+        space = set_default_space!(JetSpace(order, variable_names); nowarn=nowarn)
+    end
     return variables(R, space)
 end
 variables!(::Type{R}, symbs::Vector{T}; order=TS.order(),
