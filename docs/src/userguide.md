@@ -287,7 +287,9 @@ x == first(variables(other_space))
 
 Use [`isequivalent`](@ref) to compare the polynomials themselves. Different
 expansion orders are allowed, but a nonzero term above the lower order still
-counts. The variables must match in name and order, except for constants.
+counts. For nonconstant polynomials, the variables must match in name and
+order. Constant polynomials are compared by value alone, regardless of the
+variables in their `JetSpace`s.
 
 ```@repl userguide
 u, v = variables(JetSpace(order=2, variables=[:x, :y]));

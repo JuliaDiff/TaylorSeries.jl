@@ -63,8 +63,9 @@ Return `true` if `a` and `b` represent the same polynomial, even if their
 [`JetSpace`](@ref)s or expansion orders differ. All nonzero terms must agree,
 including those above the smaller expansion order.
 
-The variables must be the same and in the same order, except for constant
-polynomials. The coefficients must be real or complex numbers.
+For nonconstant polynomials, the variables must match in name and order.
+Constant polynomials are compared by value alone, regardless of the variables
+in their `JetSpace`s. The coefficients must be real or complex numbers.
 """
 function isequivalent(a::TaylorN{<:NumberNotSeries}, b::TaylorN{<:NumberNotSeries})
     # Compare the actual degrees, not the truncation orders.
