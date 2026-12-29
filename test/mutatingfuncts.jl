@@ -281,6 +281,16 @@ end
             allocs(f!, s, c, x, outer)                   # warm-up
             @test allocs(f!, s, c, x, outer) == 0
         end
+
+        # A zero coefficient may be followed by a nonzero one, as in u*t^2.
+        u = Taylor1(2)
+        x = Taylor1([zero(u), zero(u), u], 4)
+        s, c = zero(x), zero(x)
+        for k in eachindex(x)
+            TS.sincos!(s, c, x, k)
+        end
+        @test s[2] == u
+        @test c[4] == -u^2 / 2
     end
 
     @testset "Test _mul_scalar2_unchecked!" begin
