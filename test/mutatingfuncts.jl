@@ -126,6 +126,26 @@ using Random: Xoshiro
     TS.mul!(ninplace, nt2)
     @test ninplace ≈ nt1 * nt2
 
+    # A Taylor1 coefficient only contributes to the constant term of the outer series.
+    p = nt2[0]
+    for (f, f!) in ((+, TS.add!), (-, TS.subst!))
+        c1, c2 = zero(nt1), zero(nt1)
+        for k in eachindex(nt1)
+            f!(c1, nt1, p, k)
+            f!(c2, p, nt1, k)
+        end
+        @test c1 == f(nt1, p)
+        @test c2 == f(p, nt1)
+
+        c1, c2 = deepcopy(nt1), deepcopy(nt1)
+        for k in eachindex(nt1)
+            f!(c1, c1, p, k)
+            f!(c2, p, c2, k)
+        end
+        @test c1 == f(nt1, p)
+        @test c2 == f(p, nt1)
+    end
+
     ct1 = 1 + t1 + t1^2
     ct1_tail = collect(ct1[1:order(ct1)])
     @test constant_term!(ct1, 3.5) === ct1
@@ -261,6 +281,16 @@ end
             allocs(f!, s, c, x, outer)                   # warm-up
             @test allocs(f!, s, c, x, outer) == 0
         end
+
+        # A zero coefficient may be followed by a nonzero one, as in u*t^2.
+        u = Taylor1(2)
+        x = Taylor1([zero(u), zero(u), u], 4)
+        s, c = zero(x), zero(x)
+        for k in eachindex(x)
+            TS.sincos!(s, c, x, k)
+        end
+        @test s[2] == u
+        @test c[4] == -u^2 / 2
     end
 
     @testset "Test _mul_scalar2_unchecked!" begin

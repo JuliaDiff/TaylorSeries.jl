@@ -165,6 +165,7 @@ end
     s_kc = s_k.coeffs
     c_kc = c_k.coeffs
     @inbounds for i = 1:k
+        iszero(a[i]) && continue
         sc_s = fs(i)
         sc_c = fc(i)
         a_ic = a[i].coeffs

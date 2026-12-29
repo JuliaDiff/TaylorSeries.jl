@@ -120,6 +120,7 @@ for (f, fc) in ((:+, :(add!)), (:-, :(subst!)))
 
                 function ($fc)(v::$T{$T{T}}, a::$T{$T{T}}, b::$T{T}, k::Int) where
                         {T<:NumberNotSeriesN}
+                    k != 0 && return identity!(v, a, k)
                     v_coeffs = v.coeffs
                     a_coeffs = a.coeffs
                     kk = k + 1
@@ -131,6 +132,7 @@ for (f, fc) in ((:+, :(add!)), (:-, :(subst!)))
 
                 function ($fc)(v::$T{$T{T}}, a::$T{T}, b::$T{$T{T}}, k::Int) where
                         {T<:NumberNotSeriesN}
+                    k != 0 && return ($fc)(v, b, k)
                     v_coeffs = v.coeffs
                     b_coeffs = b.coeffs
                     kk = k + 1
